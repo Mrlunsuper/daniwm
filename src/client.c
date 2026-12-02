@@ -491,8 +491,8 @@ static void matchrules(Window w, int *floating, int *ws, int *layout) {
 }
 
 /* Set _NET_WM_WINDOW_OPACITY and _KDE_NET_WM_BLUR_BEHIND_REGION from the
- * opacity/blur rules. With no match, remove only what the WM set, so
- * app-set values stay. */
+ * opacity/blur rules. A rule replaces an app-set value. With no match, remove
+ * only what the WM set, so values on unmatched windows stay. */
 void apply_opacity(Client *c) {
     static Atom a_opacity = None, a_blur = None;
     if (a_opacity == None) a_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
