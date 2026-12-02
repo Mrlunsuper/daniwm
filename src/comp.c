@@ -2133,6 +2133,9 @@ static void repaint(void) {
             if (a.map_state != IsViewable && !a.override_redirect) continue;
             w = win_add(id);
             if (!w) continue;
+            /* win_add starts later than this frame's now: such an effect
+             * reads as already done and the window shows at full size. */
+            opening_start(w, now);
         }
         if (!w->mapped) continue; /* đã tươi sau pre-pass */
         if (!w->layout.active && w->layout_pict && !w->layout_pending)
@@ -2770,6 +2773,9 @@ int main(int argc, char **argv) {
                 if (ws_member(e->window) >= 0) ws_scene_clear();
                 Win *prior = win_get(e->window);
                 int hidden = prior && prior->hide_reason;
+                /* A frame already drew this map: keep its opening start. */
+                long long opened = prior && prior->mapped && prior->opening.active ?
+                    (long long)prior->opening.start_ms : 0;
                 Win *w = win_add(e->window);
                 if (w) {
                     w->generation = next_generation == UINT64_MAX ? 0 : ++next_generation;
@@ -2785,7 +2791,7 @@ int main(int argc, char **argv) {
                     if (w->overview) for (unsigned i = 0; i < EXIT_COUNT; i++)
                         if (exits.layers[i].overview) exit_drop(&exits, i, exit_release);
                     if (hidden) animation_cancel(&w->opening);
-                    else opening_start(w, now_ms());
+                    else opening_start(w, opened ? opened : now_ms());
                 }
                 dirty = 1; stack_dirty = 1;
                 break;
