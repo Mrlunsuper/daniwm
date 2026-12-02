@@ -1691,8 +1691,9 @@ static unsigned long blend_pixel(const unsigned char *s, unsigned long bg) {
 static void draw_icon_img(cairo_surface_t *sf, int x, int y, unsigned long bg) {
     unsigned char *d = cairo_image_surface_get_data(sf);
     int stride = cairo_image_surface_get_stride(sf);
+    int w = cairo_image_surface_get_width(sf), h = cairo_image_surface_get_height(sf);
     XImage *img = XCreateImage(dpy, DefaultVisual(dpy, screen), DefaultDepth(dpy, screen),
-                               ZPixmap, 0, NULL, ICONPIX, ICONPIX, 32, 0);
+                               ZPixmap, 0, NULL, (unsigned)w, (unsigned)h, 32, 0);
     if (!img) return;
     img->byte_order = ImageByteOrder(dpy);
     img->bitmap_bit_order = ImageByteOrder(dpy);
@@ -1701,13 +1702,13 @@ static void draw_icon_img(cairo_surface_t *sf, int x, int y, unsigned long bg) {
     if (!img->data) { XDestroyImage(img); return; }
     {
         unsigned int *pp = (unsigned int *)img->data;
-        for (int yy = 0; yy < ICONPIX; yy++) {
+        for (int yy = 0; yy < h; yy++) {
             const unsigned char *row = d + (size_t)yy * (size_t)stride;
-            for (int xx = 0; xx < ICONPIX; xx++)
-                pp[(size_t)yy * ICONPIX + (size_t)xx] = (unsigned int)blend_pixel(row + xx * 4, bg);
+            for (int xx = 0; xx < w; xx++)
+                pp[(size_t)yy * (size_t)w + (size_t)xx] = (unsigned int)blend_pixel(row + xx * 4, bg);
         }
     }
-    XPutImage(dpy, win, gc, img, 0, 0, x, y, ICONPIX, ICONPIX);
+    XPutImage(dpy, win, gc, img, 0, 0, x, y, (unsigned)w, (unsigned)h);
     XDestroyImage(img);
 }
 #endif /* HAVE_CAIRO */
@@ -1754,33 +1755,118 @@ static int has_ci(const char *hay, const char *needle) {
         if (!strncasecmp(p, needle, n)) return 1;
     return 0;
 }
-/* power actions: tint + default Nerd glyph by name; -1 when not a power action */
-static int power_kind(const char *name, const char **glyph) {
-    static const struct { const char *key; int pal; const char *g; } k[] = {
-        { "shutdown",  PAL_RED,    "\xef\x80\x91" }, /* U+F011 power-off */
-        { "power off", PAL_RED,    "\xef\x80\x91" },
-        { "poweroff",  PAL_RED,    "\xef\x80\x91" },
-        { "reboot",    PAL_GREEN,  "\xef\x80\x9e" }, /* U+F01E rotate */
-        { "restart",   PAL_GREEN,  "\xef\x80\x9e" },
-        { "logout",    PAL_YELLOW, "\xef\x82\x8b" }, /* U+F08B sign-out */
-        { "log out",   PAL_YELLOW, "\xef\x82\x8b" },
-        { "lock",      PAL_BLUE,   "\xef\x80\xa3" }, /* U+F023 lock */
-        { "suspend",   PAL_PURPLE, "\xef\x86\x86" }, /* U+F186 moon */
-        { "sleep",     PAL_PURPLE, "\xef\x86\x86" },
+/* power actions: tint + default Nerd glyph + vector symbol by name; -1 when not a power action */
+enum { SYM_POWER, SYM_RESTART, SYM_LOGOUT, SYM_LOCK, SYM_SLEEP };
+static int power_kind(const char *name, const char **glyph, int *sym) {
+    static const struct { const char *key; int pal; const char *g; int sym; } k[] = {
+        { "shutdown",  PAL_RED,    "\xef\x80\x91", SYM_POWER   }, /* U+F011 power-off */
+        { "power off", PAL_RED,    "\xef\x80\x91", SYM_POWER   },
+        { "poweroff",  PAL_RED,    "\xef\x80\x91", SYM_POWER   },
+        { "reboot",    PAL_GREEN,  "\xef\x80\x9e", SYM_RESTART }, /* U+F01E rotate */
+        { "restart",   PAL_GREEN,  "\xef\x80\x9e", SYM_RESTART },
+        { "logout",    PAL_YELLOW, "\xef\x82\x8b", SYM_LOGOUT  }, /* U+F08B sign-out */
+        { "log out",   PAL_YELLOW, "\xef\x82\x8b", SYM_LOGOUT  },
+        { "lock",      PAL_BLUE,   "\xef\x80\xa3", SYM_LOCK    }, /* U+F023 lock */
+        { "suspend",   PAL_PURPLE, "\xef\x86\x86", SYM_SLEEP   }, /* U+F186 moon */
+        { "sleep",     PAL_PURPLE, "\xef\x86\x86", SYM_SLEEP   },
     };
-    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
-        if (has_ci(name, k[i].key)) { if (glyph) *glyph = k[i].g; return k[i].pal; }
-    if (!strcasecmp(name, "off")) { if (glyph) *glyph = k[0].g; return k[0].pal; } /* default entry */
-    return -1;
+    size_t i;
+    for (i = 0; i < sizeof(k) / sizeof(k[0]); i++)
+        if (has_ci(name, k[i].key)) break;
+    if (i == sizeof(k) / sizeof(k[0])) {
+        if (strcasecmp(name, "off")) return -1;
+        i = 0; /* default entry */
+    }
+    if (glyph) *glyph = k[i].g;
+    if (sym) *sym = k[i].sym;
+    return k[i].pal;
 }
 /* tile color: power tint, else a stable pick from the name */
 static int tile_pal(const char *name) {
-    int p = power_kind(name, NULL);
+    int p = power_kind(name, NULL, NULL);
     unsigned h = 2166136261u;
     if (p >= 0) return p;
     for (const unsigned char *s = (const unsigned char *)name; *s; s++) h = (h ^ *s) * 16777619u;
     return (int)(h % NPAL);
 }
+#ifdef HAVE_CAIRO
+/* SF Symbols-style power icon, drawn as vectors on a sz x sz tile at (x, y).
+ * bg = tile fill (0xRRGGBB), fg = symbol color. */
+static void draw_power_sym(int sym, int x, int y, int sz, unsigned long bg, unsigned long fg) {
+    cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sz, sz);
+    cairo_t *cr;
+    double s = sz * 0.66, lw = s * 0.1;
+    if (cairo_surface_status(sf) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(sf); return; }
+    cr = cairo_create(sf);
+    /* unit box: the symbol fills 0..1, centered on the tile */
+    cairo_translate(cr, (sz - s) / 2.0, (sz - s) / 2.0);
+    cairo_scale(cr, s, s);
+    lw /= s;
+    cairo_set_line_width(cr, lw < 0.08 ? 0.08 : lw);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_source_rgb(cr, ((fg >> 16) & 0xff) / 255.0, ((fg >> 8) & 0xff) / 255.0,
+                         (fg & 0xff) / 255.0);
+    switch (sym) {
+    case SYM_POWER: /* power: open ring + bar */
+        cairo_arc(cr, 0.5, 0.54, 0.42, -M_PI / 2 + 0.62, 3 * M_PI / 2 - 0.62);
+        cairo_stroke(cr);
+        cairo_move_to(cr, 0.5, 0.04);
+        cairo_line_to(cr, 0.5, 0.5);
+        cairo_stroke(cr);
+        break;
+    case SYM_RESTART: /* arrow.clockwise: ring with a head at 12 o'clock */
+        cairo_arc(cr, 0.5, 0.54, 0.42, -M_PI / 2 + 0.75, 3 * M_PI / 2 - 0.05);
+        cairo_stroke(cr);
+        cairo_move_to(cr, 0.72, 0.12);
+        cairo_line_to(cr, 0.46, 0.0);
+        cairo_line_to(cr, 0.46, 0.24);
+        cairo_close_path(cr);
+        cairo_fill_preserve(cr);
+        cairo_stroke(cr);
+        break;
+    case SYM_LOGOUT: /* rectangle.portrait.and.arrow.right: open frame + arrow */
+        cairo_move_to(cr, 0.58, 0.3);
+        cairo_arc_negative(cr, 0.46, 0.14, 0.12, 0, -M_PI / 2);
+        cairo_arc_negative(cr, 0.18, 0.14, 0.12, -M_PI / 2, -M_PI);
+        cairo_arc_negative(cr, 0.18, 0.86, 0.12, M_PI, M_PI / 2);
+        cairo_arc_negative(cr, 0.46, 0.86, 0.12, M_PI / 2, 0);
+        cairo_line_to(cr, 0.58, 0.7);
+        cairo_stroke(cr);
+        cairo_move_to(cr, 0.36, 0.5);
+        cairo_line_to(cr, 0.96, 0.5);
+        cairo_move_to(cr, 0.8, 0.33);
+        cairo_line_to(cr, 0.97, 0.5);
+        cairo_line_to(cr, 0.8, 0.67);
+        cairo_stroke(cr);
+        break;
+    case SYM_LOCK: /* lock.fill: shackle + solid body */
+        cairo_move_to(cr, 0.28, 0.48);
+        cairo_arc(cr, 0.5, 0.3, 0.22, M_PI, 2 * M_PI);
+        cairo_line_to(cr, 0.72, 0.48);
+        cairo_stroke(cr);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, 0.24, 0.52, 0.08, M_PI, 3 * M_PI / 2);
+        cairo_arc(cr, 0.76, 0.52, 0.08, 3 * M_PI / 2, 2 * M_PI);
+        cairo_arc(cr, 0.76, 0.92, 0.08, 0, M_PI / 2);
+        cairo_arc(cr, 0.24, 0.92, 0.08, M_PI / 2, M_PI);
+        cairo_close_path(cr);
+        cairo_fill(cr);
+        break;
+    case SYM_SLEEP: /* moon.fill: disc minus an offset disc */
+        cairo_arc(cr, 0.48, 0.52, 0.46, 0, 2 * M_PI);
+        cairo_fill(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+        cairo_arc(cr, 0.78, 0.26, 0.38, 0, 2 * M_PI);
+        cairo_fill(cr);
+        break;
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(sf);
+    draw_icon_img(sf, x, y, bg);
+    cairo_surface_destroy(sf);
+}
+#endif
 /* Nerd glyph prompt per mode, ASCII fallback when the font lacks the glyph */
 static const char *mode_glyph(void) {
     static const char *g[4] = {
@@ -1949,7 +2035,7 @@ static void draw(void) {
             int iw, ty;
             if (idx >= nfilt) break;
             const char *name = vec[filt[idx]].name, *own = vec[filt[idx]].icon, *pg = NULL;
-            int pk = power_kind(name, &pg);
+            int psym = -1, pk = power_kind(name, &pg, &psym);
             int compact = cell_w < 80 || cell_h < 80;
             if (idx == sel)
                 pill(cx + 6, cy + 2, cell_w - 12, cell_h - 4, compact ? 6 : 12,
@@ -1971,11 +2057,20 @@ static void draw(void) {
                 if (ts > cell_w - 24) ts = cell_w - 24;
                 int top = cy + (cell_h - ts - 8 - lh) / 2, tx0 = cx + (cell_w - ts) / 2;
                 XftFont *icon_font = ts >= 44 ? f_big : f_main;
-                fill_rrect(mix_hex(T_BG, pal_hex[p], idx == sel ? 34 : 22), tx0, top, ts, ts, ts / 4);
-                if (runs_w(icon_font, ic) > ts - 4) ic = fl;
-                iw = runs_w(icon_font, ic);
-                runs_draw(icon_font, &c_pal[p], cx + (cell_w - iw) / 2,
-                    top + ts / 2 + (icon_font->ascent - icon_font->descent) / 2, ic);
+                unsigned long tbg = mix_hex(T_BG, pal_hex[p], idx == sel ? 34 : 22);
+                fill_rrect(tbg, tx0, top, ts, ts, ts / 4);
+#ifdef HAVE_CAIRO
+                if (psym >= 0 && !(own && *own)) {
+                    int pad = ts / 10;
+                    draw_power_sym(psym, tx0 + pad, top + pad, ts - 2 * pad, tbg, pal_hex[p]);
+                } else
+#endif
+                {
+                    if (runs_w(icon_font, ic) > ts - 4) ic = fl;
+                    iw = runs_w(icon_font, ic);
+                    runs_draw(icon_font, &c_pal[p], cx + (cell_w - iw) / 2,
+                        top + ts / 2 + (icon_font->ascent - icon_font->descent) / 2, ic);
+                }
                 ellipsize(name, cell_w - 24, label, sizeof(label));
                 ty = top + ts + 8 + (f_main ? f_main->ascent : 12);
             }
