@@ -8,6 +8,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <float.h>
+#include <stdint.h>
 Display *dpy;
 Window root;
 Drag drag;
@@ -25,7 +26,21 @@ void overview_show(int arg) {
 }
 void overview_hide(int arg) { (void)arg; hides++; overview_open = 0; }
 void overview_select(int n) { pending = n; selections++; }
-void view(int n) { target = n; calls++; }
+static int view_moves; /* the stub switches curws, like daniwm */
+uint32_t animation_workspace_sequence;
+void view(int n) {
+    target = n; calls++;
+    if (view_moves) { curws = n; animation_workspace_sequence = 5; }
+}
+int WORKSPACE_STYLE;
+int overview_committing(void) { return 0; }
+static int can_prepare = 1, tracks, track_phase, track_dir;
+static double track_p;
+int animation_workspace_can_prepare(int old, int new) { (void)old; (void)new; return can_prepare; }
+void animation_workspace_track(uint32_t sequence, int phase, int dir, double p) {
+    assert(sequence == 5);
+    tracks++; track_phase = phase; track_dir = dir; track_p = p;
+}
 void trap_errors(Display *d) { (void)d; }
 int untrap_errors(Display *d) { (void)d; return clean; }
 int XISelectEvents(Display *d, Window w, XIEventMask *m, int n)
@@ -236,5 +251,50 @@ int main(void)
         assert(!overview_open && curws == 1);
     }
     assert(shows == 2 && hides == 2 && calls == before && last_evtime == time_before);
+    /* Slide style: the switch happens early and the slide follows the fingers. */
+    WORKSPACE_STYLE = 1; view_moves = 1; curws = 1; calls = 0;
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -5); assert(!calls && !tracks);
+    event(XI_GestureSwipeUpdate, 3, -45);
+    assert(calls == 1 && curws == 2 && tracks == 1 && track_phase == 1 && track_dir == 1 &&
+        track_p == 50.0 / 400.0);
+    event(XI_GestureSwipeUpdate, 3, -50); assert(track_p == 100.0 / 400.0);
+    event(XI_GestureSwipeEnd, 3, 0);
+    assert(calls == 1 && curws == 2 && track_phase == 2); /* past the threshold: release */
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -20); assert(calls == 2 && curws == 3);
+    event(XI_GestureSwipeEnd, 3, 0);
+    assert(calls == 3 && curws == 2); /* below the threshold: switch back */
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -100);
+    event(XI_GestureSwipeUpdate, 3, 0.5); /* lift-off jitter does not cancel */
+    event(XI_GestureSwipeEnd, 3, 0);
+    assert(calls == 4 && curws == 3 && track_phase == 2);
+    curws = 1;
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -100);
+    event(XI_GestureSwipeUpdate, 3, 30); /* a clear move back cancels */
+    event(XI_GestureSwipeEnd, 3, 0);
+    assert(calls == 6 && curws == 1);
+    tracks = 0; can_prepare = 0; /* no slide possible: End decides as before */
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -100); assert(calls == 6);
+    event(XI_GestureSwipeEnd, 3, 0); assert(calls == 7 && curws == 2 && !tracks);
+    can_prepare = 1; curws = 1;
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -100); assert(calls == 8 && curws == 2);
+    event(XI_GestureSwipeUpdate, 4, -50); /* a fourth finger rejects the swipe */
+    event(XI_GestureSwipeEnd, 4, 0);
+    assert(calls == 9 && curws == 1);
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -20); assert(calls == 10 && curws == 2);
+    gestures_reset("hierarchy-change"); /* below the threshold: go back */
+    assert(calls == 11 && curws == 1);
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -20); assert(calls == 12 && curws == 2);
+    gestures_reset("drag"); /* a drag stays on the new workspace */
+    assert(calls == 12 && curws == 2 && track_phase == 2);
+    event(XI_GestureSwipeEnd, 3, 0); assert(calls == 12);
+    WORKSPACE_STYLE = 0; view_moves = 0; can_prepare = 1;
     puts("gestures: ok");
 }

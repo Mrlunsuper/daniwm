@@ -26,9 +26,9 @@ int main(void) {
         scalar("animation_workspace_ms", bad[i]); assert(ANIMATION_WORKSPACE_MS == 0);
         scalar("animation_overview_ms", bad[i]); assert(ANIMATION_OVERVIEW_MS == 0);
     }
-    scalar("animation_workspace_ms", "251"); assert(ANIMATION_WORKSPACE_MS == 0);
-    scalar("animation_workspace_ms", "250"); assert(ANIMATION_WORKSPACE_MS == 250);
-    scalar("animation_workspace_ms", "1000"); assert(ANIMATION_WORKSPACE_MS == 250);
+    scalar("animation_workspace_ms", "401"); assert(ANIMATION_WORKSPACE_MS == 0);
+    scalar("animation_workspace_ms", "400"); assert(ANIMATION_WORKSPACE_MS == 400);
+    scalar("animation_workspace_ms", "1000"); assert(ANIMATION_WORKSPACE_MS == 400);
     scalar("animation_workspace_ms", "0"); assert(ANIMATION_WORKSPACE_MS == 0);
     scalar("animation_overview_ms", "251"); assert(ANIMATION_OVERVIEW_MS == 0);
     scalar("animation_overview_ms", "250"); assert(ANIMATION_OVERVIEW_MS == 250);

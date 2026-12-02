@@ -3,6 +3,8 @@
 #include "overview.h"
 #include "animation-lifecycle.h"
 #include "animation-settings.h"
+#include "animation-style.h"
+#include "workspace-animation.h"
 #include "corner-settings.h"
 #include "blur-settings.h"
 
@@ -254,6 +256,8 @@ void config_defaults(void) {
     ANIMATION_LAYOUT_MS = 0;
     ANIMATION_WORKSPACE_MS = 0;
     ANIMATION_OVERVIEW_MS = 0;
+    WORKSPACE_STYLE = WORKSPACE_STYLE_FADE;
+    WINDOW_STYLE = WINDOW_STYLE_FADE;
     CORNER_RADIUS = 0;
     BLUR_STRENGTH = BLUR_STRENGTH_DEFAULT;
     SWIPE_ENABLED = 0; SWIPE_THRESHOLD = 80.0;
@@ -479,13 +483,22 @@ static void parse_scalar(char *key, char *val) {
         } else fprintf(stderr, "daniwm: bad %s '%s' (want integer 0..1000)\n", key, val);
     } else if (!strcmp(key, "animation_workspace_ms") || !strcmp(key, "animation_overview_ms")) {
         /* Capped low to keep the visual/input mismatch short. */
+        int max = !strcmp(key, "animation_overview_ms") ? 250 : WORKSPACE_ANIMATION_MAX_MS;
         char *end;
         errno = 0;
         v = strtol(val, &end, 10);
-        if (*val && end != val && !*end && !errno && v >= 0 && v <= 250) {
+        if (*val && end != val && !*end && !errno && v >= 0 && v <= max) {
             if (!strcmp(key, "animation_overview_ms")) ANIMATION_OVERVIEW_MS = (int)v;
             else ANIMATION_WORKSPACE_MS = (int)v;
-        } else fprintf(stderr, "daniwm: bad %s '%s' (want integer 0..250)\n", key, val);
+        } else fprintf(stderr, "daniwm: bad %s '%s' (want integer 0..%d)\n", key, val, max);
+    } else if (!strcmp(key, "animation_workspace_style")) {
+        if (!strcmp(val, "fade")) WORKSPACE_STYLE = WORKSPACE_STYLE_FADE;
+        else if (!strcmp(val, "slide")) WORKSPACE_STYLE = WORKSPACE_STYLE_SLIDE;
+        else fprintf(stderr, "daniwm: bad animation_workspace_style '%s' (want fade|slide)\n", val);
+    } else if (!strcmp(key, "animation_window_style")) {
+        if (!strcmp(val, "fade")) WINDOW_STYLE = WINDOW_STYLE_FADE;
+        else if (!strcmp(val, "bounce")) WINDOW_STYLE = WINDOW_STYLE_BOUNCE;
+        else fprintf(stderr, "daniwm: bad animation_window_style '%s' (want fade|bounce)\n", val);
     } else if (!strcmp(key, "corner_radius")) {
         char *end;
         errno = 0;
@@ -888,6 +901,7 @@ void load_config(const char *path) {
             strcmp(k, "reduce_motion") && strcmp(k, "animation_open_ms") &&
             strcmp(k, "animation_close_ms") && strcmp(k, "animation_layout_ms") &&
             strcmp(k, "animation_workspace_ms") && strcmp(k, "animation_overview_ms") &&
+            strcmp(k, "animation_workspace_style") && strcmp(k, "animation_window_style") &&
             strcmp(k, "corner_radius") && strcmp(k, "blur_strength") &&
             strcmp(k, "swipe_enabled") && strcmp(k, "swipe_threshold") &&
             strcmp(k, "swipe_wrap") && strcmp(k, "swipe_reverse") &&

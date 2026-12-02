@@ -59,6 +59,7 @@
 #include "exit-layer.h"
 #include "workspace-animation.h"
 #include "overview-animation.h"
+#include "animation-style.h"
 #include "corner-settings.h"
 #include "blur-settings.h"
 
@@ -108,14 +109,30 @@ static int opt_overview_ms;
 /* Outgoing images of one workspace switch, held until all members unmap
  * and the desktop commits. Then they enter the exit pool together. */
 static struct {
-    int active, committed;
-    uint32_t to, count, kept;
+    int active, committed, reverse;
+    uint32_t sequence, from, to, count, kept;
     long long prepared;
     Window members[WORKSPACE_ANIMATION_MEMBERS];
     ExitLayer layers[WORKSPACE_ANIMATION_MEMBERS];
 } ws_scene;
 static uint32_t ws_last_sequence;
 static int ws_xerror;
+static Atom A_STYLE_SETTINGS, A_WS_TRACK;
+static int opt_ws_slide, opt_bounce;
+/* Workspace slide: position p (0..1) moves leaving images (slide == dir) by
+ * -dir*width*p and the incoming side by dir*width*(1-p). */
+#define SLIDE_WATCHDOG_MS 2000 /* only for a WM that stops sending */
+static struct {
+    int active, dir, tracking;
+    uint32_t sequence, from, to;
+    double p, start_p;
+    long long start, last;
+    unsigned ms;
+} slide;
+/* Last TRACK message; it can come before its scene starts. */
+static struct { uint32_t sequence; int phase, dir; double p; long long at; } track_msg;
+static double slide_p = 1.0; /* position for the frame being drawn */
+static unsigned ws_slide_epoch;
 
 /* options */
 static int opt_shadow = 1;
@@ -286,6 +303,7 @@ struct Win {
     Pixmap blur_pix[BLUR_LEVELS_MAX + 1]; /* down/up-scale chain, level 0 = source */
     Picture blur_pic[BLUR_LEVELS_MAX + 1];
     int blur_w, blur_h, blur_n;
+    unsigned slide_epoch; /* on screen when the workspace slide started */
     Win *next;
 };
 static Win *wins;
@@ -473,6 +491,7 @@ static void exits_clear_layers(int keep) {
         }
 }
 static void exits_clear(void) {
+    slide.active = 0;
     if (ws_scene.active) ws_scene_clear();
     if (!exits.count) return;
     exit_clear(&exits, exit_release);
@@ -484,6 +503,13 @@ static void exits_maintain(long long now) {
     if (!exits.count && !exit_xerror) return;
     unsigned before = exits.count;
     if (exit_xerror) { exits_clear(); exit_xerror = 0; }
+    /* The slide owns its images: keep them while it runs. */
+    for (unsigned i = 0; slide.active && i < EXIT_COUNT; i++) {
+        ExitLayer *l = &exits.layers[i];
+        if (!l->bytes || !l->slide) continue;
+        l->retained = now;
+        animation_start(&l->animation, l->identity, l->generation, now, EXIT_TTL_MS);
+    }
     if (exits.count) exit_expire(&exits, now, exit_release);
     if (before != exits.count) dirty = full_dirty = 1;
     if (exits.count) fading = 1;
@@ -517,11 +543,85 @@ static int win_fades(const Win *w) {
     return opt_fade && !opt_reduce_motion && opt_fade_ms > 0 &&
         !w->override && !w->dock && !w->fullscreen;
 }
+/* Opening alpha factor: bounce fades in over the first half. */
+static double opening_alpha(const Win *w, double f) {
+    if (!opt_bounce || w->overview) return f;
+    return f < 0.5 ? f * 2.0 : 1.0;
+}
 static void opening_start(Win *w, long long now) {
     animation_cancel(&w->opening);
     if (win_fades(w))
         animation_start(&w->opening, w->id, w->generation, now,
             (unsigned)(w->overview ? opt_overview_ms : opt_fade_ms));
+}
+
+static double ease_out_cubic(double t) { t = 1.0 - t; return 1.0 - t * t * t; }
+
+/* Ease from p to 1; the time shrinks with the distance left. */
+static void slide_settle(long long now) {
+    slide.tracking = 0;
+    slide.start = now;
+    slide.start_p = slide.p;
+    slide.ms = (unsigned)(opt_workspace_ms * (1.0 - slide.p));
+}
+static double slide_value(long long now) {
+    if (!slide.active) return 1.0;
+    if (slide.tracking) return slide.p;
+    if (!slide.ms || now - slide.start >= slide.ms) return 1.0;
+    double t = now < slide.start ? 0.0 : (double)(now - slide.start) / slide.ms;
+    return slide.start_p + (1.0 - slide.start_p) * ease_out_cubic(t);
+}
+/* Frame step: a lost release settles; the end drops the images. */
+static void slide_tick(long long now) {
+    if (slide.active && slide.tracking && now - slide.last >= SLIDE_WATCHDOG_MS)
+        slide_settle(now);
+    slide_p = slide_value(now);
+    if (!slide.active) return;
+    if (slide_p < 1.0) { fading = 1; return; }
+    slide.active = 0;
+    for (unsigned i = 0; i < EXIT_COUNT; i++)
+        if (exits.layers[i].bytes && exits.layers[i].slide) exit_drop(&exits, i, exit_release);
+    dirty = full_dirty = 1;
+}
+/* A TRACK message moves the slide of its PREPARE. */
+static void slide_track(const long *l) {
+    uint32_t sequence; int phase, dir; double p;
+    if (!workspace_track_decode(l, settings_owner, &sequence, &phase, &dir, &p)) return;
+    long long now = now_ms();
+    track_msg.sequence = sequence; track_msg.phase = phase;
+    track_msg.dir = dir; track_msg.p = p; track_msg.at = now;
+    if (!slide.active || slide.sequence != sequence) return;
+    /* The first MOVE comes after the scene starts: it turns tracking on. */
+    if (dir && dir != slide.dir) { /* the fingers set the side (wrap, reverse) */
+        for (unsigned i = 0; i < EXIT_COUNT; i++) exits.layers[i].slide = -exits.layers[i].slide;
+        slide.dir = dir;
+    }
+    slide.p = p; slide.last = now;
+    slide.tracking = phase == WORKSPACE_TRACK_MOVE;
+    if (!slide.tracking) slide_settle(now);
+    dirty = full_dirty = 1;
+}
+/* True when an incoming slide image stands in for window id. */
+static int slide_covers(Window id) {
+    if (!slide.active) return 0;
+    for (unsigned i = 0; i < EXIT_COUNT; i++) {
+        const ExitLayer *l = &exits.layers[i];
+        if (l->bytes && l->slide && l->slide != slide.dir && l->identity == id) return 1;
+    }
+    return 0;
+}
+#define BOUNCE_FROM 0.85
+/* Window scale at progress p: opening grows to 1, closing is the reverse. */
+static double bounce_scale(double p, int closing) {
+    if (closing) p = 1.0 - p;
+    return BOUNCE_FROM + (1.0 - BOUNCE_FROM) * ease_out_cubic(p);
+}
+/* Sample p scaled by sc around its origin; sc 1.0 restores the identity. */
+static void scale_pict(Picture p, double sc) {
+    XFixed f = XDoubleToFixed(1.0 / sc);
+    XTransform t = {{{f, 0, 0}, {0, f, 0}, {0, 0, XDoubleToFixed(1.0)}}};
+    XRenderSetPictureTransform(dpy, p, &t);
+    XRenderSetPictureFilter(dpy, p, sc == 1.0 ? FilterNearest : FilterBilinear, NULL, 0);
 }
 
 /* Opt-in only. Invalid, absent, stale or deleted settings fail closed to
@@ -606,6 +706,16 @@ static void animation_settings_read(void) {
         overview = (int)((unsigned long *)data)[2];
     if (data) XFree(data);
     if (!enabled || reduced) overview = 0;
+    int ws_slide_on = 0, bounce = 0;
+    data = NULL;
+    if (owner && A_STYLE_SETTINGS && XGetWindowProperty(dpy, root, A_STYLE_SETTINGS, 0,
+        4, False, XA_CARDINAL, &type, &format, &n, &extra, &data) == Success &&
+        type == XA_CARDINAL && format == 32 &&
+        animation_style_valid((unsigned long *)data, n, extra, owner)) {
+        ws_slide_on = ((unsigned long *)data)[2] == WORKSPACE_STYLE_SLIDE;
+        bounce = ((unsigned long *)data)[3] == WINDOW_STYLE_BOUNCE;
+    }
+    if (data) XFree(data);
     int radius = 0;
     data = NULL;
     if (owner && A_CORNER_SETTINGS && XGetWindowProperty(dpy, root, A_CORNER_SETTINGS, 0,
@@ -633,10 +743,12 @@ static void animation_settings_read(void) {
     }
     int changed = enabled != opt_fade || reduced != opt_reduce_motion ||
         duration != opt_fade_ms || closing != opt_close_ms || owner != settings_owner ||
-        workspace != opt_workspace_ms || overview != opt_overview_ms;
+        workspace != opt_workspace_ms || overview != opt_overview_ms ||
+        ws_slide_on != opt_ws_slide || bounce != opt_bounce;
     if (owner != settings_owner) ws_last_sequence = layout_request.sequence = 0;
     opt_workspace_ms = workspace;
     opt_overview_ms = overview;
+    opt_ws_slide = ws_slide_on; opt_bounce = bounce;
     opt_close_ms = closing;
     opt_fade = enabled; opt_reduce_motion = reduced; opt_fade_ms = duration;
     settings_owner = owner;
@@ -992,8 +1104,7 @@ static void read_active(void) {
 static double win_alpha(Win *w, long long now) {
     double a = (double)w->opacity / (double)OPAQUE;
     if (win_fades(w)) {
-        double f = animation_sample(&w->opening, w->id, w->generation, now);
-        a *= f;
+        a *= opening_alpha(w, animation_sample(&w->opening, w->id, w->generation, now));
         if (w->opening.active) fading = 1;
     } else animation_cancel(&w->opening);
     if (a < 0.0) a = 0.0;
@@ -1029,7 +1140,7 @@ static int should_shadow(const Win *w) {
  * mà property vẫn OPAQUE. Coi depth 32 là chưa đục: hướng an toàn (chỉ tốn
  * 1 blit nền, không sai hình). */
 static int win_is_opaque(const Win *w, long long now) {
-    if (w->layout.active) return 0;
+    if (w->layout.active || slide.active) return 0;
     if (w->depth == 32) return 0; /* ARGB: trong suốt từng pixel có thể */
     if (w->opacity != OPAQUE) return 0;
     if (w->shaped) return 0;
@@ -1059,7 +1170,7 @@ static int exit_layer_from(Win *w, long long now, ExitLayer *layer) {
             exit_bpp[w->depth], exit_pad[w->depth], &layer->bytes)) return 0;
     layer->retained = now;
     layer->alpha = (double)w->opacity / OPAQUE *
-        animation_value(&w->opening, w->id, w->generation, now);
+        opening_alpha(w, animation_value(&w->opening, w->id, w->generation, now));
     layer->dim = win_dim(w);
     layer->shaped = w->shaped; layer->nclip = (unsigned)w->n_clip;
     layer->bw = w->bw;
@@ -1142,20 +1253,49 @@ static void ws_admit(long long now) {
     if (kids) XFree(kids);
     if (!ok || bytes > EXIT_BYTES - exits.bytes) {
         if (opt_debug) fprintf(stderr, "dani-comp: workspace bypass: pool\n");
-        ws_scene_clear();
+        if (ws_scene.reverse) exits_clear();
+        else ws_scene_clear();
         return;
     }
+    /* Slide: a higher workspace comes in from the right. A reversal turns
+     * the running slide around from where it is. */
+    int dir = !opt_ws_slide ? 0 : ws_scene.to > ws_scene.from ? 1 : -1;
+    double p0 = 0.0;
+    if (dir && ws_scene.reverse && slide.active) {
+        dir = -slide.dir;
+        p0 = 1.0 - slide_value(now);
+    }
+    uint32_t sequence = ws_scene.sequence, from = ws_scene.from, to = ws_scene.to;
     for (uint32_t i = 0; i < ws_scene.count; i++) {
         ExitLayer *l = &ws_scene.layers[i];
         l->retained = now;
+        l->slide = dir;
         animation_start(&l->animation, l->identity, l->generation, now,
             (unsigned)opt_workspace_ms);
         if (exit_admit(&exits, l)) memset(l, 0, sizeof(*l));
         else ok = 0;
     }
     ws_scene_clear();
-    if (!ok) for (unsigned i = 0; i < EXIT_COUNT; i++)
-        if (exits.layers[i].workspace) exit_drop(&exits, i, exit_release);
+    if (!ok) {
+        slide.active = 0;
+        for (unsigned i = 0; i < EXIT_COUNT; i++)
+            if (exits.layers[i].workspace) exit_drop(&exits, i, exit_release);
+    }
+    if (ok && dir) {
+        /* Windows mapped now stay (send_to); later maps slide in. */
+        if (++ws_slide_epoch == 0) ++ws_slide_epoch;
+        for (Win *w = wins; w; w = w->next) if (w->mapped) w->slide_epoch = ws_slide_epoch;
+        slide.active = 1; slide.dir = dir; slide.sequence = sequence;
+        slide.from = from; slide.to = to;
+        slide.p = p0; slide.last = now;
+        slide_settle(now);
+        /* A TRACK that came before the scene started. */
+        if (track_msg.sequence == sequence) {
+            long l[5] = {WORKSPACE_ANIMATION_VERSION, (long)settings_owner, (long)sequence,
+                track_msg.phase, track_msg.dir * (long)(track_msg.p * WORKSPACE_TRACK_ONE)};
+            slide_track(l);
+        }
+    }
     fading = 1; dirty = full_dirty = 1;
 }
 /* Member UnmapNotify: keep its already painted image. Anything unexpected
@@ -1168,7 +1308,8 @@ static void ws_retain(Win *w, long long now) {
         !exit_layer_from(w, now, &layer)) {
         if (opt_debug) fprintf(stderr, "dani-comp: workspace bypass: member 0x%lx reason=%d painted=%d\n",
             (unsigned long)w->id, w->hide_reason, w->painted);
-        ws_scene_clear();
+        if (ws_scene.reverse) exits_clear();
+        else ws_scene_clear();
         return;
     }
     layer.workspace = 1;
@@ -1193,27 +1334,38 @@ static long ws_desktop(void) {
 static void ws_prepare(uint32_t sequence) {
     if (!workspace_sequence_newer(sequence, ws_last_sequence)) return;
     ws_last_sequence = sequence;
-    exits_clear();
-    if (opt_workspace_ms <= 0 || !settings_owner || reason_owner != settings_owner) return;
-    Atom type; int format; unsigned long n = 0, extra = 0;
-    unsigned char *data = NULL;
-    unsigned long epoch = 0;
-    if (XGetWindowProperty(dpy, root, A_MON_EPOCH, 0, 1, False, XA_CARDINAL,
-        &type, &format, &n, &extra, &data) == Success && type == XA_CARDINAL &&
-        format == 32 && n == 1 && !extra && data) epoch = *(unsigned long *)data;
-    if (data) XFree(data);
-    if (!epoch) return;
-    data = NULL; n = extra = 0;
-    WorkspaceTxn t;
-    int valid = XGetWindowProperty(dpy, root, A_WS_TXN, 0, WORKSPACE_ANIMATION_WORDS, False,
-        XA_CARDINAL, &type, &format, &n, &extra, &data) == Success &&
-        type == XA_CARDINAL && format == 32 &&
-        workspace_txn_decode(&t, (unsigned long *)data, n, extra, settings_owner, epoch);
-    if (data) XFree(data);
+    WorkspaceTxn t = {0};
+    int valid = 0;
+    if (opt_workspace_ms > 0 && settings_owner && reason_owner == settings_owner) {
+        Atom type; int format; unsigned long n = 0, extra = 0;
+        unsigned char *data = NULL;
+        unsigned long epoch = 0;
+        if (XGetWindowProperty(dpy, root, A_MON_EPOCH, 0, 1, False, XA_CARDINAL,
+            &type, &format, &n, &extra, &data) == Success && type == XA_CARDINAL &&
+            format == 32 && n == 1 && !extra && data) epoch = *(unsigned long *)data;
+        if (data) XFree(data);
+        data = NULL; n = extra = 0;
+        valid = epoch && XGetWindowProperty(dpy, root, A_WS_TXN, 0, WORKSPACE_ANIMATION_WORDS,
+            False, XA_CARDINAL, &type, &format, &n, &extra, &data) == Success &&
+            type == XA_CARDINAL && format == 32 &&
+            workspace_txn_decode(&t, (unsigned long *)data, n, extra, settings_owner, epoch);
+        if (data) XFree(data);
+    }
+    /* Back to where a running slide came from: keep its images, so the
+     * slide turns around from where it is. */
+    int reverse = valid && opt_ws_slide && slide.active &&
+        t.from == slide.to && t.to == slide.from;
+    if (reverse) {
+        if (ws_scene.active) ws_scene_clear();
+        exits_clear_layers(KEEP_WORKSPACE);
+    } else {
+        exits_clear();
+    }
     long long now = now_ms();
-    if (!valid || t.sequence != sequence || !t.count ||
+    if (!valid || t.sequence != sequence || (!t.count && !opt_ws_slide) ||
         (uint32_t)((uint32_t)now - t.sent_ms) > WORKSPACE_ANIMATION_DEADLINE_MS) {
         if (opt_debug) fprintf(stderr, "dani-comp: workspace bypass: PREPARE %u\n", sequence);
+        if (reverse) exits_clear();
         return;
     }
     for (uint32_t i = 0; i < t.count; i++) {
@@ -1221,10 +1373,14 @@ static void ws_prepare(uint32_t sequence) {
         if (!w || !w->mapped || w->override || w->dock || w->fullscreen) {
             if (opt_debug) fprintf(stderr, "dani-comp: workspace bypass: member 0x%lx\n",
                 (unsigned long)t.members[i]);
+            if (reverse) exits_clear();
             return;
         }
     }
     ws_scene.active = 1;
+    ws_scene.reverse = reverse;
+    ws_scene.sequence = t.sequence;
+    ws_scene.from = t.from;
     ws_scene.to = t.to;
     ws_scene.count = t.count;
     ws_scene.prepared = now;
@@ -1755,34 +1911,46 @@ static void paint_exits(Window before, long long now, unsigned char *drawn, int 
             exit_drop(&exits, best, exit_release);
             continue;
         }
-        double a = s->alpha * (1.0 - animation_sample(&s->animation,
-            s->identity, s->generation, now));
+        double t = animation_sample(&s->animation, s->identity, s->generation, now);
+        /* A slide keeps full alpha; the slide end drops the image. */
+        if (s->slide && !slide.active) continue;
+        double a = s->slide ? s->alpha : s->alpha * (1.0 - t);
         if (a <= 0) continue;
+        int x = s->x, y = s->y, fw = s->width, fh = s->height, bw = s->bw;
+        int r = s->radius;
+        if (s->slide == slide.dir) x -= (int)(slide.dir * back_w * slide_p);
+        else if (s->slide) x += (int)(slide.dir * back_w * (1.0 - slide_p));
         /* Retained pictures never enter the opaque fast path. Restore all
          * mutable Render state explicitly before reusing their references. */
-        XTransform identity = {{{65536, 0, 0}, {0, 65536, 0}, {0, 0, 65536}}};
         XRenderPictureAttributes pa = {0}; pa.clip_mask = None;
-        XRenderSetPictureTransform(dpy, s->picture, &identity);
-        XRenderSetPictureFilter(dpy, s->picture, FilterNearest, NULL, 0);
+        scale_pict(s->picture, 1.0);
         XRenderChangePicture(dpy, s->picture, CPClipMask, &pa);
+        if (opt_bounce && !s->workspace && !s->overview && !s->shaped) {
+            double sc = bounce_scale(t, 1);
+            int nw = (int)(fw * sc + 0.5), nh = (int)(fh * sc + 0.5);
+            if (nw < 1 || nh < 1) continue;
+            x += (fw - nw) / 2; y += (fh - nh) / 2;
+            fw = nw; fh = nh; bw = (int)(bw * sc + 0.5);
+            if (r) r = corner_radius(fw, fh);
+            scale_pict(s->picture, sc);
+        }
         if (s->shaped) {
             XRectangle clips[256];
             for (unsigned i = 0; i < s->nclip; i++)
-                clips[i] = (XRectangle){(short)(s->x + s->clip[i].x),
-                    (short)(s->y + s->clip[i].y), s->clip[i].width, s->clip[i].height};
+                clips[i] = (XRectangle){(short)(x + s->clip[i].x),
+                    (short)(y + s->clip[i].y), s->clip[i].width, s->clip[i].height};
             XRenderSetPictureClipRectangles(dpy, back_pict, 0, 0, clips, (int)s->nclip);
-        } else if (s->radius) {
-            clip_body(s->x, s->y, s->width, s->height, s->radius);
+        } else if (r) {
+            clip_body(x, y, fw, fh, r);
         }
         XRenderComposite(dpy, PictOpOver, s->picture, alpha_mask(a), back_pict,
-            0, 0, 0, 0, s->x, s->y, (unsigned)s->width, (unsigned)s->height);
+            0, 0, 0, 0, x, y, (unsigned)fw, (unsigned)fh);
         if (s->dim < 1.0)
             XRenderComposite(dpy, PictOpOver, alpha_mask((1.0 - s->dim) * a),
-                s->picture, back_pict, 0, 0, 0, 0, s->x, s->y,
-                (unsigned)s->width, (unsigned)s->height);
+                s->picture, back_pict, 0, 0, 0, 0, x, y, (unsigned)fw, (unsigned)fh);
         back_clip_reset();
-        if (s->radius && !s->shaped)
-            paint_corners(s->picture, s->x, s->y, s->width, s->height, s->bw, s->radius, a, s->dim);
+        if (r && !s->shaped)
+            paint_corners(s->picture, x, y, fw, fh, bw, r, a, s->dim);
     }
 }
 
@@ -1812,6 +1980,9 @@ static void repaint(void) {
     }
     ensure_targets(ra.width, ra.height, ra.visual, ra.depth);
     if (back_pict == None) return;
+    /* Incoming windows of a workspace slide: offset of this frame. */
+    slide_tick(now);
+    int slide_dx = slide.active ? (int)(slide.dir * back_w * (1.0 - slide_p)) : 0;
     if (present_gc == None)
         present_gc = XCreateGC(dpy, root, 0, NULL);
     if (present_gc == None) return;
@@ -1962,6 +2133,9 @@ static void repaint(void) {
             if (a.map_state != IsViewable && !a.override_redirect) continue;
             w = win_add(id);
             if (!w) continue;
+            /* win_add starts later than this frame's now: such an effect
+             * reads as already done and the window shows at full size. */
+            opening_start(w, now);
         }
         if (!w->mapped) continue; /* đã tươi sau pre-pass */
         if (!w->layout.active && w->layout_pict && !w->layout_pending)
@@ -1991,6 +2165,11 @@ static void repaint(void) {
             dy = w->layout_y + (int)((w->layout_target_y - w->layout_y) * lf);
             fading = 1;
         }
+        if (slide_dx && !w->override && !w->dock && !w->fullscreen &&
+            w->slide_epoch != ws_slide_epoch) {
+            if (slide_covers(w->id)) continue; /* its image comes in instead */
+            dx += slide_dx;
+        }
         if (dw <= 0 || dh <= 0) continue;
         if (w->shaped && w->n_clip <= 0) continue; /* empty bounding shape */
         int bw2 = w->bw;
@@ -2002,12 +2181,23 @@ static void repaint(void) {
          * attrs.x/y là góc ngoài. Vẽ đủ footprint, không chỉ interior
  * (trước đây content lệch bw px và bị crop 2*bw px). */
         int fw = dw + 2 * bw2, fh = dh + 2 * bw2;
+        /* Bounce: draw the opening window scaled around its center. */
+        double sc = 1.0;
+        if (opt_bounce && !layout_visual && !w->shaped && !w->overview && w->opening.active)
+            sc = bounce_scale(animation_value(&w->opening, w->id, w->generation, now), 0);
+        if (sc != 1.0) {
+            int nw = (int)(fw * sc + 0.5), nh = (int)(fh * sc + 0.5);
+            if (nw < 1 || nh < 1) continue;
+            dx += (fw - nw) / 2; dy += (fh - nh) / 2;
+            fw = nw; fh = nh; bw2 = (int)(bw2 * sc + 0.5);
+            scale_pict(draw_pict, sc);
+        }
         if (opt_debug >= 2)
             fprintf(stderr, "dani-comp: draw 0x%lx at %d,%d %dx%d a=%.2f shaped=%d\n",
                 (unsigned long)w->id, dx, dy, fw, fh, a, w->shaped);
         int rr = win_rounded(w) ? corner_radius(fw, fh) : 0;
         if (should_shadow(w) && a > 0.05) paint_shadow(dx, dy, fw, fh, rr);
-        if (win_blurs(w)) { /* full blur under any opacity; only the fade dims it */
+        if (win_blurs(w) && sc == 1.0) { /* full blur under any opacity; only the fade dims it */
             double op = (double)w->opacity / (double)OPAQUE;
             double ba = op > 0.0 ? a / op : a;
             paint_blur(w, dx, dy, fw, fh, rr, ba > 1.0 ? 1.0 : ba);
@@ -2060,6 +2250,7 @@ static void repaint(void) {
         if (had_clip)
             back_clip_reset(); /* trả clip về hộp damage (hoặc None) */
         if (rr) paint_corners(draw_pict, dx, dy, fw, fh, bw2, rr, a, dimf);
+        if (sc != 1.0) scale_pict(draw_pict, 1.0);
         /* closing_detach drains async X errors before it takes these references. */
         if ((opt_close_ms > 0 || opt_workspace_ms > 0 || opt_overview_ms > 0) &&
             opt_fade && !opt_reduce_motion)
@@ -2334,6 +2525,8 @@ int main(int argc, char **argv) {
     A_WM_CHECK = XInternAtom(dpy, "_NET_SUPPORTING_WM_CHECK", False);
     A_WS_SETTINGS = XInternAtom(dpy, WORKSPACE_SETTINGS_ATOM, False);
     A_WS_TXN = XInternAtom(dpy, WORKSPACE_ANIMATION_ATOM, False);
+    A_STYLE_SETTINGS = XInternAtom(dpy, ANIMATION_STYLE_ATOM, False);
+    A_WS_TRACK = XInternAtom(dpy, WORKSPACE_TRACK_ATOM, False);
     A_MON_EPOCH = XInternAtom(dpy, MONITOR_EPOCH_ATOM, False);
     A_OV_SETTINGS = XInternAtom(dpy, OVERVIEW_SETTINGS_ATOM, False);
     A_CORNER_SETTINGS = XInternAtom(dpy, CORNER_SETTINGS_ATOM, False);
@@ -2573,10 +2766,16 @@ int main(int argc, char **argv) {
                 XMapEvent *e = &ev.xmap;
                 if (e->event != root || e->window == cm_win) break;
                 if (opt_debug) fprintf(stderr, "dani-comp: Map 0x%lx\n", (unsigned long)e->window);
-                if (exits.count) exit_cancel_identity(&exits, e->window, exit_release);
+                /* A returning window keeps its slide image until the slide ends:
+                 * the window may not have painted yet. */
+                if (exits.count && !slide_covers(e->window))
+                    exit_cancel_identity(&exits, e->window, exit_release);
                 if (ws_member(e->window) >= 0) ws_scene_clear();
                 Win *prior = win_get(e->window);
                 int hidden = prior && prior->hide_reason;
+                /* A frame already drew this map: keep its opening start. */
+                long long opened = prior && prior->mapped && prior->opening.active ?
+                    (long long)prior->opening.start_ms : 0;
                 Win *w = win_add(e->window);
                 if (w) {
                     w->generation = next_generation == UINT64_MAX ? 0 : ++next_generation;
@@ -2592,7 +2791,7 @@ int main(int argc, char **argv) {
                     if (w->overview) for (unsigned i = 0; i < EXIT_COUNT; i++)
                         if (exits.layers[i].overview) exit_drop(&exits, i, exit_release);
                     if (hidden) animation_cancel(&w->opening);
-                    else opening_start(w, now_ms());
+                    else opening_start(w, opened ? opened : now_ms());
                 }
                 dirty = 1; stack_dirty = 1;
                 break;
@@ -2691,7 +2890,7 @@ int main(int argc, char **argv) {
                     (e->atom == A_ANIMATION_SETTINGS || e->atom == A_CLOSE_SETTINGS ||
                      e->atom == A_LAYOUT_SETTINGS || e->atom == A_WS_SETTINGS ||
                      e->atom == A_OV_SETTINGS || e->atom == A_CORNER_SETTINGS ||
-                     e->atom == A_BLUR_SETTINGS)) {
+                     e->atom == A_BLUR_SETTINGS || e->atom == A_STYLE_SETTINGS)) {
                     animation_settings_read();
                 } else if (e->window == root && e->atom == A_LAYOUT_TRANSACTION) {
                     layout_transaction_read();
@@ -2699,12 +2898,13 @@ int main(int argc, char **argv) {
                     /* Only the desktop its PREPARE named commits a scene. */
                     if (ws_scene.active && !ws_scene.committed &&
                         ws_desktop() == (long)ws_scene.to) {
-                        exits_clear_layers(KEEP_OVERVIEW);
+                        exits_clear_layers(KEEP_OVERVIEW | (ws_scene.reverse ? KEEP_WORKSPACE : 0));
                         ws_scene.committed = 1;
                         ws_admit(now_ms());
                     } else {
                         /* An overview commit fades the overview over the new desktop. */
                         if (ws_scene.active) ws_scene_clear();
+                        slide.active = 0;
                         exits_clear_layers(KEEP_OVERVIEW);
                     }
                     for (Win *w = wins; w; w = w->next) layout_release(w);
@@ -2751,6 +2951,9 @@ int main(int argc, char **argv) {
                     ev.xclient.data.l[0] == WORKSPACE_ANIMATION_VERSION && settings_owner &&
                     (Window)ev.xclient.data.l[1] == settings_owner)
                     ws_prepare((uint32_t)ev.xclient.data.l[2]);
+                if (ev.xclient.window == root && ev.xclient.message_type == A_WS_TRACK &&
+                    ev.xclient.format == 32 && settings_owner)
+                    slide_track(ev.xclient.data.l);
                 if (ev.xclient.window == root && ev.xclient.message_type == A_HIDE_REASON &&
                     ev.xclient.format == 32) {
                     unsigned long words[5];

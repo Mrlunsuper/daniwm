@@ -11,15 +11,70 @@
 #include "swipe.h"
 #include "overview.h"
 #include "xerr.h"
+#include "keys.h"
+#include "animation-style.h"
+#include "workspace-animation.h"
+#include <math.h>
+#include <string.h>
+
+/* Finger travel for a whole-screen slide, in gesture delta units. */
+#define TRACK_DISTANCE 400.0
+/* Horizontal travel that starts a tracked slide. */
+#define TRACK_START 10.0
 
 static Swipe swipe;
 static int supported, active, xi_major, xi_minor;
+/* Tracked slide: the switch happens early and the slide follows the fingers.
+ * dir 1 = fingers and picture move left. */
+static struct {
+    int on, from, to, dir;
+    uint32_t sequence;
+    double dx, last_dx;
+} track;
+
+static double track_pos(void) { return -track.dir * track.dx / TRACK_DISTANCE; }
+/* Past the threshold, and the last move did not clearly go back. */
+static int track_passed(void) {
+    return track_pos() * TRACK_DISTANCE >= SWIPE_THRESHOLD &&
+        -track.dir * track.last_dx >= -fmax(2.0, SWIPE_THRESHOLD * 0.1);
+}
+/* Commit: dani-comp finishes the slide from the finger position. Else
+ * switch back; the slide turns around from where it is. */
+static void track_finish(int commit) {
+    if (!track.on) return;
+    track.on = 0;
+    if (commit || curws != track.to)
+        animation_workspace_track(track.sequence, WORKSPACE_TRACK_RELEASE, track.dir, track_pos());
+    else
+        view(track.from);
+}
+/* Switch now when a slide can follow the fingers; else End decides as before. */
+static void track_try_start(Time time) {
+    double dx = swipe.total_dx, dy = swipe.total_dy;
+    if (WORKSPACE_STYLE != WORKSPACE_STYLE_SLIDE || overview_is_open() || overview_committing() ||
+        fabs(dx) < TRACK_START || fabs(dx) < 2.0 * fabs(dy)) return;
+    int target = swipe_target(curws, NWS, dx < 0 ? SWIPE_LEFT : SWIPE_RIGHT,
+                              SWIPE_WRAP, SWIPE_REVERSE);
+    if (target < 0 || target == curws || !animation_workspace_can_prepare(curws, target)) return;
+    memset(&track, 0, sizeof(track));
+    track.on = 1; track.from = curws; track.to = target; track.dir = dx < 0 ? 1 : -1;
+    last_evtime = time;
+    animation_workspace_sequence = 0;
+    view(target);
+    track.sequence = animation_workspace_sequence;
+    track.dx = dx;
+    if (SWIPE_DEBUG)
+        fprintf(stderr, "daniwm: swipe track start from=%d to=%d sequence=%u\n",
+                track.from, track.to, track.sequence);
+}
 
 void gestures_reset(const char *reason) {
     if (SWIPE_DEBUG && swipe.active)
         fprintf(stderr, "daniwm: swipe reset device=%d source=%d reason=%s dx=%g dy=%g\n",
                 swipe.device, swipe.source, reason, swipe.total_dx, swipe.total_dy);
     swipe_reset(&swipe);
+    /* A drag holds a window of the new workspace: stay there. */
+    track_finish(!strcmp(reason, "drag") || track_passed());
 }
 
 void gestures_configure(void)
@@ -110,7 +165,28 @@ void gestures_event(XGenericEventCookie *cookie)
     };
     if (SWIPE_DEBUG && input.phase == SWIPE_BEGIN && !swipe.active)
         fprintf(stderr, "daniwm: swipe BEGIN device=%d source=%d fingers=%d\n", input.device, input.source, input.fingers);
+    if (input.phase == SWIPE_BEGIN) track_finish(track_passed());
     direction = swipe_feed_report(&swipe, &input, SWIPE_THRESHOLD, &ended);
+    if (input.phase == SWIPE_UPDATE && swipe.active && !swipe.rejected && !track.on)
+        track_try_start(ev->time);
+    if (track.on && input.phase == SWIPE_UPDATE) {
+        track.dx = swipe.total_dx;
+        if (input.dx != 0.0) track.last_dx = input.dx;
+        animation_workspace_track(track.sequence, WORKSPACE_TRACK_MOVE, track.dir, track_pos());
+        return;
+    }
+    if (track.on && input.phase == SWIPE_END && ended.active) {
+        if (ended.active) track.dx = ended.total_dx;
+        /* The normal swipe checks still apply: fingers, cancel, diagonal. */
+        int commit = !input.cancelled && !ended.rejected &&
+            ended.vertical_travel <= fabs(track.dx) * 0.5 && track_passed();
+        if (SWIPE_DEBUG)
+            fprintf(stderr, "daniwm: swipe track end dx=%g last_dx=%g %s\n",
+                    track.dx, track.last_dx, commit ? "commit" : "cancel");
+        last_evtime = ev->time;
+        track_finish(commit);
+        return;
+    }
     open = overview_is_open();
     current = open ? overview_selection() : curws;
     target = swipe_target(current, NWS, direction, SWIPE_WRAP, SWIPE_REVERSE);
