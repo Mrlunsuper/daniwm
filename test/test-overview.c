@@ -120,6 +120,8 @@ static int class_hint(XClassHint *ch) {
     ch->res_class=strdup(fake_class); ch->res_name=NULL; return 1;
 }
 #define XGetClassHint(d,w,ch) class_hint(ch)
+#define XFetchName(d,w,n) (*(n)=NULL,0)
+#define XSetWindowBackgroundPixmap(...) ((void)0)
 static XftFont big_stub;
 static int big_open;
 char *font_name;
@@ -200,23 +202,25 @@ static void click_card(Window id) {
     }
     assert(!"missing card");
 }
-/* Click targets must stay inside their workspace card. */
+/* Click targets stay on screen. Every workspace has a card in the top
+ * strip; window cards belong to the chosen workspace, sit below the strip
+ * and do not overlap. */
 static void check_geometry(void) {
-    int workspaces=0;
+    int workspaces=0, strip=0;
     for (int i=0;i<nhits;i++) {
         assert(hits[i].x>=0 && hits[i].y>=0 && hits[i].w>0 && hits[i].h>0);
         assert(hits[i].x+hits[i].w<=width && hits[i].y+hits[i].h<=height);
-        if (!hits[i].id) { workspaces++; continue; }
-        int parent=0;
-        for (int j=0;j<i;j++) if (!hits[j].id && hits[j].ws==hits[i].ws) {
-            assert(hits[i].x>hits[j].x && hits[i].y>hits[j].y);
-            assert(hits[i].x+hits[i].w<hits[j].x+hits[j].w);
-            assert(hits[i].y+hits[i].h<hits[j].y+hits[j].h);
-            parent=1;
-        }
-        assert(parent);
+        if (hits[i].id) continue;
+        workspaces++;
+        if (hits[i].y+hits[i].h>strip) strip=hits[i].y+hits[i].h;
     }
-    if (width>=cols && height>=(NWS+cols-1)/cols) assert(workspaces==NWS);
+    for (int i=0;i<nhits;i++) if (hits[i].id) {
+        assert(hits[i].ws==pending && hits[i].y>=strip);
+        for (int j=i+1;j<nhits;j++) if (hits[j].id)
+            assert(hits[i].x+hits[i].w<=hits[j].x || hits[j].x+hits[j].w<=hits[i].x ||
+                   hits[i].y+hits[i].h<=hits[j].y || hits[j].y+hits[j].h<=hits[i].y);
+    }
+    assert(workspaces==NWS);
 }
 int main(void) {
     font.height=16; font.ascent=12; font.descent=4;
@@ -250,14 +254,17 @@ int main(void) {
     assert(!overview_is_open() && grabs==g); clean(); trap_ok=1;
     draw_ok=0; overview_show(0); assert(!overview_is_open()); clean(); draw_ok=1;
     Client c={0}; c.win=42; c.ws=1; clients=&c;
-    overview_show(0); clients=NULL; click_card(42); assert(curws==1 && focuses==0); clean();
-    clients=&c; overview_show(0); c.ws=3; click_card(42); assert(curws==1 && focuses==0); clean();
+    /* Window cards show the chosen workspace: choose 1 first. */
+    overview_show(0); overview_select(1); clients=NULL; click_card(42); assert(curws==1 && focuses==0); clean();
+    curws=2; clients=&c; overview_show(0); overview_select(1); c.ws=3; click_card(42);
+    assert(curws==1 && focuses==0); clean();
     c.ws=1; overview_show(0); click_card(42); assert(focuses==1); clean();
     clean(); clients=NULL;
     overview_show(0); XEvent e={0}; e.type=GenericEvent; assert(!overview_event(&e));
     key(XK_x);
     overview_select(0); key(XK_Right); assert(pending==1);
-    key(XK_Down); assert(pending==3); key(XK_Up); key(XK_Left); assert(pending==0);
+    key(XK_Down); assert(pending==1); /* one row of workspaces: Up/Down do nothing */
+    key(XK_Up); key(XK_Left); assert(pending==0);
     arms=hover_arms;
     key(XK_Escape); assert(!active);
     assert(hover_arms==arms+1);
@@ -293,7 +300,7 @@ int main(void) {
     for (int i=0;i<9;i++) { nine[i].win=200+i; nine[i].ws=i; nine[i].next=i<8?&nine[i+1]:NULL; }
     clients=nine; overview_show(0);
     int rows9=0; for (int i=0;i<nhits;i++) if (hits[i].id) rows9++;
-    assert(rows9==9 && pixmaps==2+live_masks()); /* backing + dimmed screen copy, no previews */
+    assert(rows9==1 && pixmaps==2+live_masks()); /* only the chosen workspace; no previews */
     check_geometry(); clean(); clients=NULL;
     /* Default config has NULL workspace names: always render numbered labels. */
     workspace_name=NULL; text_log[0]=0;
@@ -303,15 +310,15 @@ int main(void) {
     clean(); workspace_name="Development"; text_log[0]=0;
     overview_show(0); assert(strstr(text_log,"Development\n")); clean();
     workspace_name="workspace";
-    /* Dense workspaces list as many windows as fit, then "+N more". */
+    /* A dense workspace shows every window as a card, with no overlap. */
     Client many[30]={0};
     NWS=5; mons[0].w=1920; mons[0].h=1080;
     for (int i=0;i<30;i++) { many[i].win=500+i; many[i].ws=0; many[i].next=i<29?&many[i+1]:NULL; }
-    clients=many; text_log[0]=0;
+    clients=many; text_log[0]=0; curws=0; /* the windows are on workspace 0 */
     overview_show(0); check_geometry();
-    assert(strstr(text_log,"more\n"));
+    assert(!strstr(text_log,"more\n"));
     int cards=0; for (int i=0;i<nhits;i++) if (hits[i].id) cards++;
-    assert(cards>=3 && cards<30);
+    assert(cards==30);
     for (int i=0;i<nhits;i++) for (int j=i+1;j<nhits;j++) if (hits[i].id && hits[j].id)
         assert(hits[i].x+hits[i].w<=hits[j].x || hits[j].x+hits[j].w<=hits[i].x ||
                hits[i].y+hits[i].h<=hits[j].y || hits[j].y+hits[j].h<=hits[i].y);
@@ -330,9 +337,8 @@ int main(void) {
         if (firstcard<0) firstcard=i;
         else { secondcard=i; break; }
     }
-    /* One line per window: the second line sits right below the first. */
-    assert(secondcard>=0 && hits[firstcard].x==hits[secondcard].x);
-    assert(hits[firstcard].y+hits[firstcard].h<=hits[secondcard].y);
+    /* Window cards sit in a grid: the second card is right of the first. */
+    assert(secondcard>=0 && hits[firstcard].x+hits[firstcard].w<=hits[secondcard].x);
     /* Hovering a card selects its workspace. */
     XEvent hv={0}; hv.type=MotionNotify; hv.xmotion.window=overlay;
     for (int i=0;i<nhits;i++) if (!hits[i].id && hits[i].ws==2) { hv.xmotion.x=hits[i].x+1; hv.xmotion.y=hits[i].y+1; }
@@ -340,7 +346,7 @@ int main(void) {
     /* Gutters are not workspace targets; clicking them does not commit. */
     XEvent gutter={0}; gutter.type=ButtonPress; gutter.xbutton.window=overlay;
     assert(overview_event(&gutter) && overview_is_open());
-    click_card(500); assert(!overview_is_open() && curws==0);
+    overview_select(0); click_card(500); assert(!overview_is_open() && curws==0);
     clean(); clients=NULL; compositor=1;
     /* All workspace counts, compact outputs and configured scale factors. */
     const int sizes[][2]={{320,240},{800,600},{1280,720},{1920,1080},{3440,1440}};

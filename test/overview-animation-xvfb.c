@@ -226,9 +226,9 @@ static int fade_ok(unsigned long from, unsigned long to) {
 static int instant_ok(unsigned long from, unsigned long to) {
     return !blends(from, to) && final() == to && settle(to) <= 120;
 }
-/* 4B: a row across the first card row. Returns the count of x that change
+/* 4B: a row across the desktop strip on top. Returns the count of x that change
  * and, of those, the count that showed a colour between the two ends. */
-#define ROW_Y 240
+#define ROW_Y 100
 static void row(unsigned long *out) {
     XImage *image = XGetImage(d, root, 0, ROW_Y, 1024, 1, AllPlanes, ZPixmap);
     assert(image);
