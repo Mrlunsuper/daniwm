@@ -453,12 +453,13 @@ int main(int argc, char **argv) {
     /* 5b. A menu mapped while the overview is open stays instant: only the
      *     published overview window fades. */
     open_overview(500);
+    unsigned long under = pixel(200, 400); /* overview background or a window card */
     menu = XCreateWindow(d, root, 100, 300, 200, 200, 0, CopyFromParent, InputOutput,
         CopyFromParent, CWOverrideRedirect | CWBackPixel, &wa);
     XMapWindow(d, menu); XFlush(d);
     sample(200, 400, 200);
-    report("menu over overview", ov, BLUE);
-    check(instant_ok(ov, BLUE), "menu mapped while the overview is open: instant");
+    report("menu over overview", under, BLUE);
+    check(instant_ok(under, BLUE), "menu mapped while the overview is open: instant");
     XDestroyWindow(d, menu); XFlush(d);
     tap(XK_Escape);
     sleep_ms(500);
