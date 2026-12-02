@@ -19,7 +19,7 @@ int main(void) {
     assert(!workspace_settings_valid(s, 3, 0, OWNER + 1));
     assert(!workspace_settings_valid(s, 3, 1, OWNER));
     assert(!workspace_settings_valid(s, 2, 0, OWNER));
-    s[2] = 251; assert(!workspace_settings_valid(s, 3, 0, OWNER));
+    s[2] = 401; assert(!workspace_settings_valid(s, 3, 0, OWNER));
     s[2] = 0; s[0] = 2; assert(!workspace_settings_valid(s, 3, 0, OWNER));
     WorkspaceTxn t;
     unsigned long n = txn(2);

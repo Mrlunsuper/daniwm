@@ -21,6 +21,7 @@ typedef struct {
     unsigned nclip;
     int shaped;
     int workspace; /* part of a workspace crossfade, not a close */
+    int slide;     /* workspace slide direction (-1, 1), 0 = crossfade */
     int overview;  /* overview fade-out, drawn above everything */
     int radius, bw; /* rounded corners (0 = square) and border width */
     double alpha, dim;

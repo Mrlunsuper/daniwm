@@ -1,6 +1,7 @@
 #include "keys.h"
 #include "overview.h"
 #include "animation-settings.h"
+#include "animation-style.h"
 #include "layout-animation.h"
 #include "animation-lifecycle.h"
 #include "workspace-animation.h"
@@ -175,6 +176,10 @@ void animation_settings_publish(void) {
         (unsigned long)ANIMATION_OVERVIEW_MS};
     XChangeProperty(dpy, root, XInternAtom(dpy, OVERVIEW_SETTINGS_ATOM, False),
         XA_CARDINAL, 32, PropModeReplace, (unsigned char *)overview, 3);
+    unsigned long style[] = {ANIMATION_STYLE_VERSION, checkwin,
+        (unsigned long)WORKSPACE_STYLE, (unsigned long)WINDOW_STYLE};
+    XChangeProperty(dpy, root, XInternAtom(dpy, ANIMATION_STYLE_ATOM, False),
+        XA_CARDINAL, 32, PropModeReplace, (unsigned char *)style, 4);
     unsigned long corner[] = {CORNER_SETTINGS_VERSION, checkwin, (unsigned long)CORNER_RADIUS};
     XChangeProperty(dpy, root, XInternAtom(dpy, CORNER_SETTINGS_ATOM, False),
         XA_CARDINAL, 32, PropModeReplace, (unsigned char *)corner, 3);

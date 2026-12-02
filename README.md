@@ -294,6 +294,8 @@ animation_open_ms = 140
 animation_close_ms = 100
 animation_workspace_ms = 0
 animation_overview_ms = 0
+animation_workspace_style = fade
+animation_window_style = fade
 corner_radius = 0
 comp_vsync = 1
 ```
@@ -316,18 +318,30 @@ instantly. A drag that starts while a picture still moves shows that picture
 until its movement ends. Focus, input routing, geometry state, workspace state and application
 opacity properties are otherwise unchanged.
 
+`animation_window_style = bounce` (default `fade`) adds a scale pop to the
+opening and closing effects: an opening window grows from 85% to 100%, and a
+closing window shrinks to 85% while it fades. Shaped windows only fade. Blur behind a window is off while it scales.
+The pop needs a longer duration to show, for example `animation_open_ms = 280`
+and `animation_close_ms = 200`.
+
 Workspace switches are instant by default. Set `animation_workspace_ms`
-(integer **0..250 ms**, default 0) for an opt-in crossfade: dani-comp keeps the
+(integer **0..400 ms**, default 0) for an opt-in crossfade: dani-comp keeps the
 already-painted images of the outgoing windows and fades them out above the new
 workspace. The WM sends one PREPARE message before the switch and never waits for
 the compositor. Input, focus and the real window state change at once, so a click
 in the first part of the fade goes to the new workspace while the old image is
-still the stronger one (at most about half the duration, so about 125 ms). The cap
-of 250 ms keeps this short. Docks and override-redirect windows stay on top. The
+still the stronger one (at most about half the duration, so about 200 ms). The cap
+of 400 ms keeps this short. Docks and override-redirect windows stay on top. The
 switch stays instant when a fullscreen client is on the old or the new workspace,
 when more than 8 windows leave, when the overview is open, and when anything is
 not ready (dani-comp falls back instantly). An external pager move of one window
 is also instant.
+
+Set `animation_workspace_style = slide` (default `fade`) to slide instead of
+crossfade: the old windows move out and the new windows move in across the full
+screen width, with no fade. A switch to a higher workspace number comes in from
+the right. A switch from an empty workspace also slides. A window that stays on
+screen (`send_to`) does not move. About 300 ms is a good duration for a slide.
 
 The overview is instant by default. Set `animation_overview_ms` (integer
 **0..250 ms**, default 0) for an opt-in fade: dani-comp fades the overview in
@@ -391,7 +405,9 @@ plus bar font `size=`; fractional ok, e.g. `scale = 1.5`; reload applies live),
 `animations` (0 default), `reduce_motion` (0 default), `animation_open_ms`
 (integer 0..1000, default 140), `animation_close_ms` (integer 0..1000, default 100),
 `animation_layout_ms` (integer 0..1000, default 0; best-effort movement duration),
-`animation_workspace_ms` (integer 0..250, default 0; workspace crossfade duration),
+`animation_workspace_ms` (integer 0..400, default 0; workspace crossfade or slide duration),
+`animation_workspace_style` (`fade`|`slide`, default `fade`),
+`animation_window_style` (`fade`|`bounce`, default `fade`; opening and closing effect),
 `animation_overview_ms` (integer 0..250, default 0; overview fade and highlight duration),
 `corner_radius` (integer 0..24, default 0; rounded window corners in dani-comp, reload applies live),
 `comp_vsync` (1 default; 0 = dani-comp skips XPresent vblank sync for lower input latency, may tear; applies when dani-comp starts).
