@@ -431,8 +431,14 @@ static void draw(void) {
         draw_space(ws,sx+ws*(cw+gap),sy+S(4),cw,ch,now);
     /* Windows of the chosen workspace. */
     int top=sy+striph+S(36), aw=width-4*margin, ah=height-top-margin;
-    int n=0;
-    for (Client *c=clients;c;c=c->next) if (c->ws==pending) n++;
+    Client *focused=pending==curws?sel:ws_sel[pending];
+    int idx[INFOS], foc=-1, n=0;
+    for (Client *c=clients;c;c=c->next) if (c->ws==pending) {
+        int i=info_of(c->win);
+        if (i<0) continue;
+        if (c==focused) foc=n;
+        idx[n++]=i;
+    }
     if (!n || aw<S(80) || ah<S(80)) {
         if (!n) text_center(big(),0,top+ah/2,width,"No windows",&barcol.task_text);
         XCopyArea(dpy,backing,overlay,gc,0,0,width,height,0,0);
@@ -441,28 +447,33 @@ static void draw(void) {
     int gcols=1;
     while (gcols*gcols<n) gcols++;
     int grows=(n+gcols-1)/gcols, wgap=S(32);
-    int w=(aw-(gcols-1)*wgap)/gcols, h=w*10/16;
-    int maxh=(ah-(grows-1)*wgap)/grows;
-    if (h>maxh) { h=maxh; w=h*16/10; }
-    if (w>S(560)) { w=S(560); h=w*10/16; }
-    int gy=top+(ah-(grows*h+(grows-1)*wgap))/2;
-    Client *focused=pending==curws?sel:ws_sel[pending];
-    int k=0;
-    for (Client *c=clients;c;c=c->next) if (c->ws==pending) {
-        int row=k/gcols, inrow=n-row*gcols;
-        if (inrow>gcols) inrow=gcols;
-        int x=(width-(inrow*w+(inrow-1)*wgap))/2+(k%gcols)*(w+wgap), y=gy+row*(h+wgap);
-        k++;
-        int i=info_of(c->win);
-        if (i<0) continue;
-        /* Keep the window's own shape inside its cell. */
-        int fw=w, fh2=h, minh=fh+S(16)+S(40);
-        if (infos[i].ok && infos[i].w>0 && infos[i].h>0) {
-            fh2=w*infos[i].h/infos[i].w;
-            if (fh2>h) { fh2=h; fw=h*infos[i].w/infos[i].h; }
-            if (fh2<minh) fh2=minh>h?h:minh;
+    /* Cards fill the row height (up to a cap); the width follows the
+     * window shape and stays inside its share of the row. */
+    int w=(aw-(gcols-1)*wgap)/gcols, h=(ah-(grows-1)*wgap)/grows;
+    if (h>S(560)) h=S(560);
+    int gy=top+(ah-(grows*h+(grows-1)*wgap))/2, minh=fh+S(16)+S(40);
+    for (int row=0;row<grows;row++) {
+        int first=row*gcols, last=first+gcols<n?first+gcols:n;
+        int cw2[INFOS], ch2[INFOS], roww=0;
+        /* Each card keeps its window's shape inside a w x h cell. */
+        for (int k=first;k<last;k++) {
+            int i=idx[k];
+            ch2[k]=h; cw2[k]=h*16/10;
+            if (infos[i].ok && infos[i].w>0 && infos[i].h>0) cw2[k]=h*infos[i].w/infos[i].h;
+            if (cw2[k]>w) {
+                cw2[k]=w;
+                ch2[k]=infos[i].ok && infos[i].w>0 ? w*infos[i].h/infos[i].w : w*10/16;
+                if (ch2[k]>h) ch2[k]=h;
+                if (ch2[k]<minh) ch2[k]=minh>h?h:minh;
+            }
+            roww+=cw2[k]+(k>first?wgap:0);
         }
-        draw_window(i,pending,x+(w-fw)/2,y+(h-fh2)/2,fw,fh2,c==focused);
+        /* Pack the row by the real card widths, so narrow cards sit close. */
+        int x=(width-roww)/2, y=gy+row*(h+wgap);
+        for (int k=first;k<last;k++) {
+            draw_window(idx[k],pending,x,y+(h-ch2[k])/2,cw2[k],ch2[k],k==foc);
+            x+=cw2[k]+wgap;
+        }
     }
     XCopyArea(dpy,backing,overlay,gc,0,0,width,height,0,0);
 }
