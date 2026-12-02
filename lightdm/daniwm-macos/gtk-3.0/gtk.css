@@ -1,0 +1,80 @@
+/* macOS-style skin for lightdm-gtk-greeter, on top of Colloid-Dark. */
+@import url("/usr/share/themes/Colloid-Dark/gtk-3.0/gtk.css");
+
+/* Top bar: transparent, like the macOS menu bar on the lock screen. */
+#panel_window, #panel_window menubar {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: rgba(255, 255, 255, 0.9);
+    font-weight: 600;
+}
+#panel_window menubar > menuitem { padding: 6px 12px; }
+#panel_window menubar > menuitem:hover {
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 6px;
+}
+
+/* Login box: no card, everything floats over the wallpaper. */
+#login_window, #content_frame, #buttonbox_frame, #login_box {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
+/* User name selector: centered, large, no frame. */
+#user_combobox, #user_combobox button, #user_combobox box {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    color: #ffffff;
+    font-size: 20px;
+    font-weight: 600;
+}
+/* GTK cannot center combo text; pad it so a short name sits in the middle. */
+#user_combobox button { padding-left: 100px; }
+#user_combobox arrow { -gtk-icon-source: none; min-width: 0; min-height: 0; }
+
+/* Password field: translucent pill. */
+#prompt_entry, #prompt_entry:focus {
+    min-height: 32px;
+    padding: 0 14px;
+    border-radius: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.18);
+    color: #ffffff;
+    caret-color: #ffffff;
+    box-shadow: none;
+    outline: none;
+}
+#prompt_entry:focus { border-color: rgba(255, 255, 255, 0.55); }
+#prompt_entry image { color: rgba(255, 255, 255, 0.7); }
+
+/* Buttons: small and quiet. Enter in the password field logs in. */
+#login_window #login_button, #login_window #cancel_button {
+    min-height: 24px;
+    padding: 2px 14px;
+    border-radius: 14px;
+    border: none;
+    background: rgba(255, 255, 255, 0.15);
+    color: rgba(255, 255, 255, 0.85);
+    box-shadow: none;
+    font-size: 12px;
+}
+#login_window #login_button label, #login_window #cancel_button label { color: rgba(255, 255, 255, 0.85); }
+#login_window #login_button:hover, #login_window #cancel_button:hover { background: rgba(255, 255, 255, 0.28); }
+
+/* PAM message (wrong password, etc.). */
+#greeter_infobar, #greeter_infobar > revealer > box {
+    background: transparent;
+    border: none;
+    color: #ffffff;
+}
+
+/* Power dialog: dark glass card. */
+#power_window {
+    background: rgba(30, 30, 40, 0.85);
+    border-radius: 14px;
+    color: #ffffff;
+}
+#power_window #content_frame, #power_window #buttonbox_frame { background: transparent; }
