@@ -201,6 +201,51 @@ int ws_hit(int x) {
     }
     return -1;
 }
+/* Active ws indicator slides to the new cell (ease-out) on switch. */
+#define WS_SLIDE_MS 180
+#define WS_SLIDE_FRAME_MS 16
+static int slide_ws = -1, slide_on;
+static int slide_x0, slide_w0, slide_x, slide_w;
+static long long slide_start, slide_last;
+static long long bar_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+long bar_slide_next_ms(void) {
+    if (!slide_on) return -1;
+    long long now = bar_ms();
+    /* drawbar() can bail out early (bar hidden): end the slide, no spin */
+    if (!bar_on || !bar || now - slide_start > WS_SLIDE_MS + 100) {
+        slide_on = 0;
+        return -1;
+    }
+    long long left = slide_last + WS_SLIDE_FRAME_MS - now;
+    return left < 0 ? 0 : (long)left;
+}
+/* Indicator rect for this frame; tx/tw = the real cell of curws. */
+static void ws_slide_rect(int tx, int tw, int *x, int *w) {
+    long long now = bar_ms();
+    if (slide_ws < 0 || REDUCE_MOTION) {
+        slide_on = 0;
+    } else if (curws != slide_ws) {
+        slide_x0 = slide_x; slide_w0 = slide_w;
+        slide_start = now; slide_on = 1;
+    }
+    slide_ws = curws;
+    slide_last = now;
+    long long el = now - slide_start;
+    if (slide_on && (el >= WS_SLIDE_MS || el < 0)) slide_on = 0;
+    if (!slide_on) {
+        slide_x = tx; slide_w = tw;
+    } else {
+        double t = 1.0 - (double)el / WS_SLIDE_MS;
+        double p = 1.0 - t * t * t;
+        slide_x = slide_x0 + (int)((tx - slide_x0) * p + (tx >= slide_x0 ? 0.5 : -0.5));
+        slide_w = slide_w0 + (int)((tw - slide_w0) * p + (tw >= slide_w0 ? 0.5 : -0.5));
+    }
+    *x = slide_x; *w = slide_w;
+}
 /* Text fallbacks (Noto/DejaVu/Sans) open lazily on first missing glyph so
  * startup only pays for the main font + 2 Nerd icon fonts. One-shot per
  * bar_style(): after the attempt, misses just use barfont (tofu) instead
@@ -424,6 +469,12 @@ void drawbar(void) {
      * v4: one indicator only. pill = soft zone, no underline stacked,
      * no fake-bold double-strike (was blurry at small sizes).
      * occupied = bright text + tiny dot; empty = dim. */
+    int ix = pad_l, iw = 0;
+    if (BAR_WS_STYLE != 1 && curws >= 0 && curws < NWS) {
+        for (int i = 0; i < curws; i++) ix += ws_cell_w(i);
+        ws_slide_rect(ix, ws_cell_w(curws), &ix, &iw);
+    }
+    int imid = ix + iw / 2; /* accent label follows the indicator center */
     if (BAR_WS_STYLE == 1) {
         int x = pad_l;
         for (int i = 0; i < NWS; i++) {
@@ -458,6 +509,11 @@ void drawbar(void) {
         if (uh < 2) uh = 2;
         int wpad = S(6);
         int dot = bar_h >= 36 ? 4 : 3;
+        if (iw > wpad * 2) {
+            XSetForeground(dpy, bargc, c_ws_act);
+            XFillRectangle(dpy, barpm, bargc, ix + wpad, bar_h - uh - 1,
+                (unsigned)(iw - wpad * 2), (unsigned)uh);
+        }
         int x = pad_l;
         for (int i = 0; i < NWS; i++) {
             int w = ws_cell_w(i);
@@ -466,13 +522,10 @@ void drawbar(void) {
             int tw = bar_textw(label);
             int tx = x + (w - tw) / 2;
             if (tx < x) tx = x;
-            if (i == curws) {
+            if (iw > 0 ? (imid >= x && imid < x + w) : i == curws) {
                 XftColor *actx = h_ws_act_tx ? &barcol.ws_acttx : &barcol.ws_occ;
                 XSetForeground(dpy, bargc, c_ws_act);
                 bar_text(actx, tx, baseline, label);
-                if (w > wpad * 2)
-                    XFillRectangle(dpy, barpm, bargc, x + wpad, bar_h - uh - 1,
-                        (unsigned)(w - wpad * 2), (unsigned)uh);
             } else if (ws_has_urgent(i)) {
                 XSetForeground(dpy, bargc, h_urgent ? C_URGENT : 0xeb6f92);
                 bar_text(&barcol.urgent, tx, baseline, label);
@@ -494,6 +547,12 @@ void drawbar(void) {
     } else {
         /* pill (default): rounded zone, label in the accent color */
         int dot = bar_h >= 36 ? 4 : 3;
+        if (iw > 10) {
+            int ph = bar_h - 8;
+            if (ph < 12) ph = 12;
+            if (ph > bar_h - 4) ph = bar_h - 4;
+            bar_round(ix + 2, (bar_h - ph) / 2, iw - 4, ph, mix(BAR_BG, BAR_FG, 12));
+        }
         int x = pad_l;
         for (int i = 0; i < NWS; i++) {
             int w = ws_cell_w(i);
@@ -502,13 +561,7 @@ void drawbar(void) {
             int tw = bar_textw(label);
             int tx = x + (w - tw) / 2;
             if (tx < x) tx = x;
-            if (i == curws) {
-                if (w > 10) {
-                    int ph = bar_h - 8;
-                    if (ph < 12) ph = 12;
-                    if (ph > bar_h - 4) ph = bar_h - 4;
-                    bar_round(x + 2, (bar_h - ph) / 2, w - 4, ph, mix(BAR_BG, BAR_FG, 12));
-                }
+            if (iw > 0 ? (imid >= x && imid < x + w) : i == curws) {
                 bar_text(&barcol.acc, tx, baseline, label);
             } else if (ws_has_urgent(i)) {
                 XSetForeground(dpy, bargc, h_urgent ? C_URGENT : 0xeb6f92);

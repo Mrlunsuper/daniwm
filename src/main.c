@@ -481,6 +481,7 @@ int main(int argc, char **argv) {
     for (;;) {
         /* A steady event stream must not starve overview highlight frames. */
         if (overview_next_ms() == 0) overview_tick();
+        if (bar_slide_next_ms() == 0) drawbar();
         if (!XPending(dpy)) arrange_flush(); /* queue drained: one relayout */
         while (!XPending(dpy)) {
             /* 1s tick for clock; shorter sleep while a vol batch is due */
@@ -503,6 +504,13 @@ int main(int argc, char **argv) {
                 tv.tv_sec = ov / 1000; tv.tv_usec = (ov % 1000) * 1000;
                 ov_due = 1;
             }
+            /* Bar ws indicator slide frames, same idea. */
+            long bs = bar_slide_next_ms();
+            if (bs == 0) { drawbar(); continue; }
+            if (bs >= 0 && bs * 1000 < (long)tv.tv_sec * 1000000 + tv.tv_usec) {
+                tv.tv_sec = bs / 1000; tv.tv_usec = (bs % 1000) * 1000;
+                ov_due = 1;
+            }
             int ret = select(nfds, &rfds, NULL, NULL, &tv);
             if (ret < 0) {
                 if (errno == EINTR) continue;
@@ -515,7 +523,8 @@ int main(int argc, char **argv) {
             }
             select_errs = 0;
             if (ret == 0 && ov_due) {
-                overview_tick();
+                if (overview_next_ms() == 0) overview_tick();
+                if (bar_slide_next_ms() == 0) drawbar();
                 if (!vol_pend || ms_now() < vol_due_ms) continue; /* else flush now */
             }
             if (ret == 0) {
