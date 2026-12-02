@@ -138,6 +138,9 @@ rule = helium:*:tile:3
 rule = helium:Sign in:float:*
 # opacity = class:pct (class/instance substring, 1..100); needs compositor = 1
 #opacity = Alacritty:85
+# blur = class: blur behind matching windows; blur_strength = 1..4 (default 3)
+#blur = Alacritty
+#blur_strength = 3
 rule = WCVF:*:tile:2
 rule = WCVP:*:tile:2
 rule = WCVE:*:tile:2

@@ -5,6 +5,8 @@ Rule *rules = NULL;
 unsigned nrules = 0, caprules = 0;
 OpacityRule *oprules = NULL;
 unsigned noprules = 0, capoprules = 0;
+char **blurcls = NULL;
+unsigned nblur = 0, capblur = 0;
 char **termcmd = NULL;
 char **menucmd = NULL;
 char **scratchcmd = NULL;
@@ -63,6 +65,7 @@ int ANIMATION_CLOSE_MS = 100;
 int ANIMATION_LAYOUT_MS = 0; /* best-effort, opt-in */
 int ANIMATION_WORKSPACE_MS = 0; /* 0..250, opt-in */
 int ANIMATION_OVERVIEW_MS = 0;  /* 0..250, opt-in */
+int BLUR_STRENGTH = 3;         /* 1..4, blur behind windows in dani-comp */
 int CORNER_RADIUS = 0;         /* 0..24 px, rounded corners in dani-comp */
 int SWIPE_ENABLED = 0;
 double SWIPE_THRESHOLD = 80.0;

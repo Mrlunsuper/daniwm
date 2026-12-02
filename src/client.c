@@ -490,18 +490,24 @@ static void matchrules(Window w, int *floating, int *ws, int *layout) {
     if (name) XFree(name);
 }
 
-/* Set _NET_WM_WINDOW_OPACITY from the last matching opacity rule. With no
- * match, remove it only if the WM set it, so app-set values stay. */
+/* Set _NET_WM_WINDOW_OPACITY and _KDE_NET_WM_BLUR_BEHIND_REGION from the
+ * opacity/blur rules. With no match, remove only what the WM set, so
+ * app-set values stay. */
 void apply_opacity(Client *c) {
-    static Atom a_opacity = None;
+    static Atom a_opacity = None, a_blur = None;
     if (a_opacity == None) a_opacity = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
+    if (a_blur == None) a_blur = XInternAtom(dpy, "_KDE_NET_WM_BLUR_BEHIND_REGION", False);
     XClassHint ch = { 0 };
-    int pct = 0;
+    int pct = 0, blur = 0;
     if (XGetClassHint(dpy, c->win, &ch)) {
         for (unsigned i = 0; i < noprules; i++)
             if ((ch.res_class && strstr(ch.res_class, oprules[i].cls)) ||
                 (ch.res_name && strstr(ch.res_name, oprules[i].cls)))
                 pct = oprules[i].pct;
+        for (unsigned i = 0; i < nblur && !blur; i++)
+            if ((ch.res_class && strstr(ch.res_class, blurcls[i])) ||
+                (ch.res_name && strstr(ch.res_name, blurcls[i])))
+                blur = 1;
         if (ch.res_class) XFree(ch.res_class);
         if (ch.res_name) XFree(ch.res_name);
     }
@@ -513,6 +519,14 @@ void apply_opacity(Client *c) {
     } else if (c->opacity_set) {
         XDeleteProperty(dpy, c->win, a_opacity);
         c->opacity_set = 0;
+    }
+    /* empty region = blur the whole window */
+    if (blur && !c->blur_set) {
+        XChangeProperty(dpy, c->win, a_blur, XA_CARDINAL, 32, PropModeReplace, NULL, 0);
+        c->blur_set = 1;
+    } else if (!blur && c->blur_set) {
+        XDeleteProperty(dpy, c->win, a_blur);
+        c->blur_set = 0;
     }
 }
 

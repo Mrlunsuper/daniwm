@@ -4,6 +4,7 @@
 #include "animation-lifecycle.h"
 #include "animation-settings.h"
 #include "corner-settings.h"
+#include "blur-settings.h"
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
@@ -62,6 +63,10 @@ static void push_rule(char *cls, char *title, int floating, int ws, int layout) 
 static void clear_oprules(void) {
     for (unsigned i = 0; i < noprules; i++) free(oprules[i].cls);
     noprules = 0;
+}
+static void clear_blur(void) {
+    for (unsigned i = 0; i < nblur; i++) free(blurcls[i]);
+    nblur = 0;
 }
 static void free_argv(char **argv) {
     if (!argv) return;
@@ -237,6 +242,7 @@ void config_defaults(void) {
     for (unsigned i = 0; i < nrules; i++) { free(rules[i].cls); free(rules[i].title); }
     nrules = 0;
     clear_oprules();
+    clear_blur();
     keys_reset();
     for (int i = 0; i < MAXWS; i++) { free(ws_names[i]); ws_names[i] = NULL; }
     for (int i = 0; i < MAXWS; i++) { free(ws_icons[i]); ws_icons[i] = NULL; }
@@ -249,6 +255,7 @@ void config_defaults(void) {
     ANIMATION_WORKSPACE_MS = 0;
     ANIMATION_OVERVIEW_MS = 0;
     CORNER_RADIUS = 0;
+    BLUR_STRENGTH = BLUR_STRENGTH_DEFAULT;
     SWIPE_ENABLED = 0; SWIPE_THRESHOLD = 80.0;
     SWIPE_WRAP = 0; SWIPE_REVERSE = 0; SWIPE_DEBUG = 0;
     BORDER_FOCUS = 0x7aa2f7; BORDER_NORMAL = 0x333333;
@@ -486,6 +493,14 @@ static void parse_scalar(char *key, char *val) {
         if (*val && end != val && !*end && !errno && v >= 0 && v <= CORNER_RADIUS_MAX)
             CORNER_RADIUS = (int)v;
         else fprintf(stderr, "daniwm: bad corner_radius '%s' (want integer 0..%d)\n", val, CORNER_RADIUS_MAX);
+    } else if (!strcmp(key, "blur_strength")) {
+        char *end;
+        errno = 0;
+        v = strtol(val, &end, 10);
+        if (*val && end != val && !*end && !errno && v >= BLUR_STRENGTH_MIN && v <= BLUR_STRENGTH_MAX)
+            BLUR_STRENGTH = (int)v;
+        else fprintf(stderr, "daniwm: bad blur_strength '%s' (want integer %d..%d)\n", val,
+            BLUR_STRENGTH_MIN, BLUR_STRENGTH_MAX);
     } else if (!strcmp(key, "swipe_enabled")) {
         if (parse_bool(val, &b)) SWIPE_ENABLED = b;
     } else if (!strcmp(key, "swipe_debug")) {
@@ -606,6 +621,21 @@ static void parse_opacity(const char *val, int lineno, const char *path) {
     oprules[noprules].pct = (int)pct;
     if (oprules[noprules].cls) noprules++;
     free(s);
+}
+/* blur = class (class/instance substring) */
+static void parse_blur(const char *val, int lineno, const char *path) {
+    if (!*val) {
+        fprintf(stderr, "daniwm: %s:%d: bad blur (want a class)\n", path, lineno);
+        return;
+    }
+    if (nblur == capblur) {
+        unsigned nc = capblur ? capblur * 2 : 8;
+        char **nb = realloc(blurcls, nc * sizeof(*nb));
+        if (!nb) return;
+        blurcls = nb; capblur = nc;
+    }
+    blurcls[nblur] = xstrdup(val);
+    if (blurcls[nblur]) nblur++;
 }
 static void parse_bind(const char *val, int lineno, const char *path) {
     const char *sep = strrchr(val, ':');
@@ -779,14 +809,15 @@ void load_config(const char *path) {
         char *k = trim(s), *v = trim(eq + 1);
         for (char *p = k; *p; p++) *p = (char)tolower((unsigned char)*p);
         strip_comment(v);
-        if (strcmp(k, "bind") && strcmp(k, "bind+") && strcmp(k, "rule") && strcmp(k, "opacity"))
+        if (strcmp(k, "bind") && strcmp(k, "bind+") && strcmp(k, "rule") && strcmp(k, "opacity") &&
+            strcmp(k, "blur"))
             parse_scalar(k, v);
         free(dup);
     }
     /* pass 2: rules/binds; first occurrence replaces defaults.
      * `bind+` appends to defaults (deferred past the rebuild below so a
      * changed `mod` applies to defaults first, then extras). */
-    int saw_rule = 0, saw_bind = 0, saw_opacity = 0;
+    int saw_rule = 0, saw_bind = 0, saw_opacity = 0, saw_blur = 0;
     char **plusbinds = NULL;
     int *pluslines = NULL;
     unsigned nplus = 0, capplus = 0;
@@ -811,6 +842,9 @@ void load_config(const char *path) {
         } else if (!strcmp(k, "opacity")) {
             if (!saw_opacity) { clear_oprules(); saw_opacity = 1; }
             parse_opacity(v, (int)(i + 1), path);
+        } else if (!strcmp(k, "blur")) {
+            if (!saw_blur) { clear_blur(); saw_blur = 1; }
+            parse_blur(v, (int)(i + 1), path);
         } else if (!strcmp(k, "bind")) {
             if (!saw_bind) { keys_reset(); saw_bind = 1; }
             parse_bind(v, (int)(i + 1), path);
@@ -854,7 +888,7 @@ void load_config(const char *path) {
             strcmp(k, "reduce_motion") && strcmp(k, "animation_open_ms") &&
             strcmp(k, "animation_close_ms") && strcmp(k, "animation_layout_ms") &&
             strcmp(k, "animation_workspace_ms") && strcmp(k, "animation_overview_ms") &&
-            strcmp(k, "corner_radius") &&
+            strcmp(k, "corner_radius") && strcmp(k, "blur_strength") &&
             strcmp(k, "swipe_enabled") && strcmp(k, "swipe_threshold") &&
             strcmp(k, "swipe_wrap") && strcmp(k, "swipe_reverse") &&
             strcmp(k, "swipe_debug") &&

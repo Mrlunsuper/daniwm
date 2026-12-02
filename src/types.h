@@ -23,6 +23,7 @@ struct Client {
     int fx, fy, fw, fh; /* saved floating geometry */
     float cfact; /* tiled height weight, 0.25..4.0, 1.0 = equal */
     int opacity_set; /* WM wrote _NET_WM_WINDOW_OPACITY from an opacity rule */
+    int blur_set;    /* WM wrote _KDE_NET_WM_BLUR_BEHIND_REGION from a blur rule */
     Client *next;
 };
 

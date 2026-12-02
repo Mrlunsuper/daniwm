@@ -9,7 +9,7 @@ void    attach(Client *c);
 void    detach(Client *c);
 void    swap_order(Client *a, Client *b); /* swap tiling positions (bspwm swap-drag) */
 void    manage(Window w);
-void    apply_opacity(Client *c); /* opacity = class:pct rules */
+void    apply_opacity(Client *c); /* opacity and blur rules */
 void    unmanage(Window w);
 void    focus(Client *c);
 void    focus_noraise(Client *c); /* hover/sloppy path: focus without restack */

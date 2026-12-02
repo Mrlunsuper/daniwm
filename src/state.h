@@ -68,11 +68,13 @@ extern time_t vol_ts;
 
 /* ---- config ---- */
 extern int COMPOSITOR, COMP_VSYNC, ANIMATIONS, REDUCE_MOTION, ANIMATION_OPEN_MS, ANIMATION_CLOSE_MS, ANIMATION_LAYOUT_MS,
-    ANIMATION_WORKSPACE_MS, ANIMATION_OVERVIEW_MS, CORNER_RADIUS;
+    ANIMATION_WORKSPACE_MS, ANIMATION_OVERVIEW_MS, CORNER_RADIUS, BLUR_STRENGTH;
 extern Rule *rules;
 extern unsigned nrules, caprules;
 extern OpacityRule *oprules;
 extern unsigned noprules, capoprules;
+extern char **blurcls;
+extern unsigned nblur, capblur;
 extern char **termcmd;
 extern char **menucmd;
 extern char **scratchcmd;
