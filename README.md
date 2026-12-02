@@ -54,6 +54,17 @@ values are rejected. `swipe_wrap` permits crossing the first/last workspace;
 `swipe_reverse` swaps left/right only; up/down remain show/hide. Reload cancels any in-flight gesture before
 loading settings and reconfigures delivery after workspace arrays are rebuilt.
 
+With `animation_workspace_style = slide` and dani-comp, a left/right swipe
+follows the fingers. After about 10 units of horizontal travel, the WM switches
+the workspace at once (focus and input move then), and the two workspaces move
+with the fingers. When you lift the fingers past `swipe_threshold`, the slide
+ends on the new workspace. When you lift them before the threshold, or the last
+move goes back, the WM switches back and the slide returns from where it is.
+About 400 units of travel move a full screen width. If dani-comp gets no update
+for 2 seconds, it finishes the slide. A switch that cannot slide (fullscreen,
+more than 8 windows, overview open, no neighbor workspace) uses the normal
+swipe rules above. There is no stretch at the first or last workspace.
+
 XI2.4 headers/server support and actual touchpad gesture delivery are required;
 compilation and offline tests do not establish physical delivery. Some apps
 (for example Qt6 apps such as Telegram) select swipe events on their own windows

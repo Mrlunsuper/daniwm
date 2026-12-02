@@ -1,5 +1,6 @@
 #pragma once
 #include "state.h"
+#include <stdint.h>
 
 typedef struct { const char *name; void (*fn)(int); } KeyAction;
 
@@ -22,6 +23,10 @@ void k_reload(int unused);
 void animation_settings_publish(void);
 void animation_unmap(Window window, unsigned reason);
 void animation_workspace_prepare(int old, int new);
+int animation_workspace_can_prepare(int old, int new);
+/* Sequence of the last PREPARE sent; 0 when the last switch was instant. */
+extern uint32_t animation_workspace_sequence;
+void animation_workspace_track(uint32_t sequence, int phase, int dir, double p);
 void animation_monitor_epoch_bump(void);
 void animation_overview_role(Window overlay);
 void compositor_start(void);

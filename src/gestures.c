@@ -11,15 +11,60 @@
 #include "swipe.h"
 #include "overview.h"
 #include "xerr.h"
+#include "keys.h"
+#include "animation-style.h"
+#include "workspace-animation.h"
+#include <math.h>
+#include <string.h>
+
+/* Finger travel for a whole-screen slide, in gesture delta units. */
+#define TRACK_DISTANCE 400.0
+/* Horizontal travel that starts a tracked slide. */
+#define TRACK_START 10.0
 
 static Swipe swipe;
 static int supported, active, xi_major, xi_minor;
+/* Tracked slide: the switch happens early and the slide follows the fingers.
+ * dir 1 = fingers and picture move left. */
+static struct {
+    int on, from, to, dir;
+    uint32_t sequence;
+    double dx, last_dx;
+} track;
+
+static double track_pos(void) { return -track.dir * track.dx / TRACK_DISTANCE; }
+/* Let dani-comp finish the slide from where the fingers left it. */
+static void track_release(void) {
+    if (track.on)
+        animation_workspace_track(track.sequence, WORKSPACE_TRACK_RELEASE, track.dir, track_pos());
+    track.on = 0;
+}
+/* Switch now when a slide can follow the fingers; else End decides as before. */
+static void track_try_start(Time time) {
+    double dx = swipe.total_dx, dy = swipe.total_dy;
+    if (WORKSPACE_STYLE != WORKSPACE_STYLE_SLIDE || overview_is_open() ||
+        fabs(dx) < TRACK_START || fabs(dx) < 2.0 * fabs(dy)) return;
+    int target = swipe_target(curws, NWS, dx < 0 ? SWIPE_LEFT : SWIPE_RIGHT,
+                              SWIPE_WRAP, SWIPE_REVERSE);
+    if (target < 0 || target == curws || !animation_workspace_can_prepare(curws, target)) return;
+    memset(&track, 0, sizeof(track));
+    track.on = 1; track.from = curws; track.to = target; track.dir = dx < 0 ? 1 : -1;
+    last_evtime = time;
+    animation_workspace_sequence = 0;
+    view(target);
+    track.sequence = animation_workspace_sequence;
+    track.dx = dx;
+    if (SWIPE_DEBUG)
+        fprintf(stderr, "daniwm: swipe track start from=%d to=%d sequence=%u\n",
+                track.from, track.to, track.sequence);
+}
 
 void gestures_reset(const char *reason) {
     if (SWIPE_DEBUG && swipe.active)
         fprintf(stderr, "daniwm: swipe reset device=%d source=%d reason=%s dx=%g dy=%g\n",
                 swipe.device, swipe.source, reason, swipe.total_dx, swipe.total_dy);
     swipe_reset(&swipe);
+    track_release();
 }
 
 void gestures_configure(void)
@@ -110,7 +155,34 @@ void gestures_event(XGenericEventCookie *cookie)
     };
     if (SWIPE_DEBUG && input.phase == SWIPE_BEGIN && !swipe.active)
         fprintf(stderr, "daniwm: swipe BEGIN device=%d source=%d fingers=%d\n", input.device, input.source, input.fingers);
+    if (input.phase == SWIPE_BEGIN) track_release();
     direction = swipe_feed_report(&swipe, &input, SWIPE_THRESHOLD, &ended);
+    if (input.phase == SWIPE_UPDATE && swipe.active && !swipe.rejected && !track.on)
+        track_try_start(ev->time);
+    if (track.on && input.phase == SWIPE_UPDATE) {
+        track.dx = swipe.total_dx;
+        if (input.dx != 0.0) track.last_dx = input.dx;
+        animation_workspace_track(track.sequence, WORKSPACE_TRACK_MOVE, track.dir, track_pos());
+        return;
+    }
+    if (track.on && input.phase == SWIPE_END) {
+        if (ended.active) track.dx = ended.total_dx;
+        /* Commit past the threshold unless the last move clearly went back. */
+        int commit = curws != track.to || (!input.cancelled &&
+            track_pos() * TRACK_DISTANCE >= SWIPE_THRESHOLD &&
+            -track.dir * track.last_dx >= -fmax(2.0, SWIPE_THRESHOLD * 0.1));
+        if (SWIPE_DEBUG)
+            fprintf(stderr, "daniwm: swipe track end dx=%g last_dx=%g %s\n",
+                    track.dx, track.last_dx, commit ? "commit" : "cancel");
+        if (commit) {
+            track_release();
+        } else {
+            track.on = 0;
+            last_evtime = ev->time;
+            view(track.from);
+        }
+        return;
+    }
     open = overview_is_open();
     current = open ? overview_selection() : curws;
     target = swipe_target(current, NWS, direction, SWIPE_WRAP, SWIPE_REVERSE);

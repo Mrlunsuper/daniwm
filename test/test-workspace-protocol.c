@@ -45,6 +45,17 @@ int main(void) {
     assert(workspace_sequence_newer(2, 1) && !workspace_sequence_newer(1, 2));
     assert(workspace_sequence_newer(1, UINT32_MAX) && !workspace_sequence_newer(0, 1));
     assert(!workspace_sequence_newer(5, 5) && workspace_sequence_newer(1, 0));
-    puts("PASS: Phase 3-I settings cap, PREPARE owner/epoch/length/member checks, sequence order");
+    uint32_t seq; int phase, dir; double p;
+    long m[5] = {1, (long)OWNER, 7, WORKSPACE_TRACK_MOVE, -WORKSPACE_TRACK_ONE / 4};
+    assert(workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p));
+    assert(seq == 7 && phase == WORKSPACE_TRACK_MOVE && dir == -1 && p == 0.25);
+    assert(!workspace_track_decode(m, OWNER + 1, &seq, &phase, &dir, &p)); /* other owner */
+    m[2] = 0; assert(!workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p));
+    m[2] = 7; m[3] = 3; assert(!workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p));
+    m[3] = WORKSPACE_TRACK_RELEASE; m[4] = WORKSPACE_TRACK_ONE + 1;
+    assert(!workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p));
+    m[4] = WORKSPACE_TRACK_ONE;
+    assert(workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p) && dir == 1 && p == 1.0);
+    puts("PASS: Phase 3-I settings cap, PREPARE owner/epoch/length/member checks, sequence order, swipe track");
     return 0;
 }

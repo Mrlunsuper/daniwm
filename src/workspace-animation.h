@@ -46,6 +46,24 @@ static inline int workspace_txn_decode(WorkspaceTxn *t, const unsigned long *v, 
     *t = r;
     return 1;
 }
+/* Swipe tracking (ClientMessage): version, WM owner, PREPARE sequence, phase,
+ * position. Position is fixed point (WORKSPACE_TRACK_ONE = whole width); a
+ * positive value moves the picture to the left. */
+#define WORKSPACE_TRACK_ATOM "_DANIWM_WORKSPACE_TRACK_V1"
+#define WORKSPACE_TRACK_MOVE 1
+#define WORKSPACE_TRACK_RELEASE 2
+#define WORKSPACE_TRACK_ONE 65536L
+static inline int workspace_track_decode(const long *l, unsigned long owner,
+                                         uint32_t *sequence, int *phase, int *dir, double *p) {
+    if (!l || !owner || l[0] != WORKSPACE_ANIMATION_VERSION || (unsigned long)l[1] != owner ||
+        !(uint32_t)l[2] || (l[3] != WORKSPACE_TRACK_MOVE && l[3] != WORKSPACE_TRACK_RELEASE) ||
+        l[4] < -WORKSPACE_TRACK_ONE || l[4] > WORKSPACE_TRACK_ONE) return 0;
+    *sequence = (uint32_t)l[2];
+    *phase = (int)l[3];
+    *dir = l[4] < 0 ? -1 : 1;
+    *p = (double)(l[4] < 0 ? -l[4] : l[4]) / WORKSPACE_TRACK_ONE;
+    return 1;
+}
 /* Serial order with wrap; zero is never a valid sequence. */
 static inline int workspace_sequence_newer(uint32_t seq, uint32_t last) {
     uint32_t d = seq - last;

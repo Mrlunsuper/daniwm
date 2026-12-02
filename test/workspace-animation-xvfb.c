@@ -47,8 +47,10 @@ static void check(int ok, const char *what) {
     printf("%s: %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok) failures++;
 }
+static const char *workspace_style = "fade";
 static void config(int workspace_ms, int close_ms, int reduce) {
     FILE *f = fopen(config_path, "w"); assert(f);
+    fprintf(f, "animation_workspace_style = %s\n", workspace_style);
     fprintf(f, "compositor = 1\nanimations = 1\nreduce_motion = %d\n"
         "animation_open_ms = 0\nanimation_close_ms = %d\nanimation_layout_ms = 0\n"
         "animation_workspace_ms = %d\nbar_on = 0\ngaps_on = 0\nborder = 0\nfocus = click\n"
@@ -84,6 +86,17 @@ static void client_message(Window w, Atom type, long l0, long l1, long l2) {
     e.xclient.message_type = type; e.xclient.format = 32;
     e.xclient.data.l[0] = l0; e.xclient.data.l[1] = l1; e.xclient.data.l[2] = l2;
     assert(XSendEvent(d, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &e));
+    XFlush(d);
+}
+/* Swipe TRACK as daniwm sends it: owner, PREPARE sequence, phase, position. */
+static void track(long owner, long sequence, long phase, long position) {
+    XEvent e = {0};
+    e.xclient.type = ClientMessage; e.xclient.window = root;
+    e.xclient.message_type = XInternAtom(d, "_DANIWM_WORKSPACE_TRACK_V1", False);
+    e.xclient.format = 32;
+    e.xclient.data.l[0] = 1; e.xclient.data.l[1] = owner; e.xclient.data.l[2] = sequence;
+    e.xclient.data.l[3] = phase; e.xclient.data.l[4] = position;
+    assert(XSendEvent(d, root, False, SubstructureNotifyMask, &e));
     XFlush(d);
 }
 static long cardinal(Atom atom, long index) {
@@ -559,6 +572,63 @@ int main(int argc, char **argv) {
         "9 leaving clients: no PREPARE, instant switch");
     for (int i = 0; i < 8; i++) XDestroyWindow(d, many[i]);
     XFlush(d);
+
+    /* 13b. Slide style with swipe tracking. Red A fills desktop 0, blue B
+     * fills desktop 1; at position 0.5 the screen is half red, half blue. */
+    workspace_style = "slide";
+    reload(FADE_MS, 0, 0);
+    desktop_wait(0);
+    sleep_ms(400);
+    long wm = cardinal(XInternAtom(d, "_DANIWM_ANIMATION_STYLE_V1", False), 1);
+    seq = prepare_sequence();
+    desktop(1);
+    for (unsigned i = 0; i < 200 && prepare_sequence() == seq; i++) sleep_ms(2);
+    long slide_seq = prepare_sequence();
+    track(wm, slide_seq, 1, 32768);
+    sleep_ms(200);
+    unsigned long l0 = pixel(256, CY), r0 = pixel(768, CY);
+    check(slide_seq != seq && l0 == RED && r0 == BLUE,
+        "slide: TRACK holds both workspaces at the finger position");
+    /* Back to desktop 0 mid-slide: the slide turns around from where it is. */
+    desktop(0);
+    sleep_ms(15);
+    unsigned long turn = pixel(256, CY); /* a restart from 0 would show blue here */
+    sample(768, CY, 400);
+    report("slide reverse", BLUE, RED);
+    check(turn == RED && trace.n && trace.p[0] == BLUE && trace.p[trace.n - 1] == RED &&
+        settle(RED) <= FADE_MS / 2 + 120, "slide: a reversal starts where the slide is, then ends on red");
+    sleep_ms(300);
+    /* RELEASE finishes from the finger position. */
+    seq = prepare_sequence();
+    desktop(1);
+    for (unsigned i = 0; i < 200 && prepare_sequence() == seq; i++) sleep_ms(2);
+    slide_seq = prepare_sequence();
+    track(wm, slide_seq, 1, 32768);
+    sleep_ms(100);
+    unsigned long held = pixel(256, CY);
+    track(wm, slide_seq, 2, 32768);
+    sample(256, CY, 400);
+    report("slide release", RED, BLUE);
+    check(held == RED && trace.p[trace.n - 1] == BLUE && settle(BLUE) <= FADE_MS / 2 + 120,
+        "slide: RELEASE eases the rest of the way");
+    desktop_wait(0);
+    sleep_ms(400);
+    /* No release: the watchdog finishes the slide. */
+    seq = prepare_sequence();
+    desktop(1);
+    for (unsigned i = 0; i < 200 && prepare_sequence() == seq; i++) sleep_ms(2);
+    track(wm, prepare_sequence(), 1, 16384);
+    sleep_ms(1500);
+    unsigned long rest = pixel(256, CY); /* fingers at rest: still held */
+    sample(256, CY, 1100);
+    report("slide watchdog", RED, BLUE);
+    check(rest == RED && trace.p[trace.n - 1] == BLUE && settle(BLUE) >= 300 &&
+        settle(BLUE) <= 500 + FADE_MS + 120,
+        "slide: without RELEASE the watchdog finishes the slide");
+    workspace_style = "fade";
+    reload(FADE_MS, 0, 0);
+    desktop_wait(0);
+    sleep_ms(400);
 
     /* 14. Resources return to the baseline. */
     sleep_ms(1500);

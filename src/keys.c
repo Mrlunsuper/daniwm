@@ -209,19 +209,31 @@ void animation_monitor_epoch_bump(void) {
 /* Before a workspace switch publishes the desktop: tell dani-comp which
  * viewable clients leave. Never reads from or waits for the compositor;
  * any doubt means no PREPARE, so the switch stays instant. */
+/* Collect the leaving windows into words; 0 when the switch must stay instant. */
+static int workspace_members(int old, int new, unsigned long *words, unsigned long *count) {
+    if (!dpy || !checkwin || !COMPOSITOR || !ANIMATIONS || REDUCE_MOTION ||
+        ANIMATION_WORKSPACE_MS <= 0) return 0;
+    *count = 0;
+    for (Client *c = clients; c; c = c->next) {
+        if ((c->ws == old || c->ws == new) && c->fullscreen) return 0;
+        if (c->ws != old || c->hidden) continue;
+        if (*count == WORKSPACE_ANIMATION_MEMBERS) return 0;
+        words[WORKSPACE_ANIMATION_HEADER + (*count)++] = c->win;
+    }
+    return 1;
+}
+int animation_workspace_can_prepare(int old, int new) {
+    unsigned long words[WORKSPACE_ANIMATION_WORDS], count;
+    return workspace_members(old, new, words, &count);
+}
+uint32_t animation_workspace_sequence;
 void animation_workspace_prepare(int old, int new) {
     static Atom atom;
     static uint32_t sequence;
-    if (!dpy || !checkwin || !COMPOSITOR || !ANIMATIONS || REDUCE_MOTION ||
-        ANIMATION_WORKSPACE_MS <= 0) return;
     unsigned long words[WORKSPACE_ANIMATION_WORDS];
-    unsigned long count = 0;
-    for (Client *c = clients; c; c = c->next) {
-        if ((c->ws == old || c->ws == new) && c->fullscreen) return;
-        if (c->ws != old || c->hidden) continue;
-        if (count == WORKSPACE_ANIMATION_MEMBERS) return;
-        words[WORKSPACE_ANIMATION_HEADER + count++] = c->win;
-    }
+    unsigned long count;
+    animation_workspace_sequence = 0;
+    if (!workspace_members(old, new, words, &count)) return;
     if (!atom) atom = XInternAtom(dpy, WORKSPACE_ANIMATION_ATOM, False);
     if (++sequence == 0) ++sequence;
     struct timespec now;
@@ -239,6 +251,26 @@ void animation_workspace_prepare(int old, int new) {
     event.xclient.data.l[1] = (long)checkwin;
     event.xclient.data.l[2] = (long)sequence;
     XSendEvent(dpy, root, False, SubstructureNotifyMask, &event);
+    animation_workspace_sequence = sequence;
+}
+/* Swipe position for the slide of PREPARE sequence; p is 0..1, dir is the
+ * screen direction (1 = the picture moves left). */
+void animation_workspace_track(uint32_t sequence, int phase, int dir, double p) {
+    static Atom atom;
+    if (!dpy || !checkwin || !sequence) return;
+    if (!atom) atom = XInternAtom(dpy, WORKSPACE_TRACK_ATOM, False);
+    if (p < 0.0) p = 0.0;
+    if (p > 1.0) p = 1.0;
+    XEvent event = {0};
+    event.xclient.type = ClientMessage; event.xclient.window = root;
+    event.xclient.message_type = atom; event.xclient.format = 32;
+    event.xclient.data.l[0] = WORKSPACE_ANIMATION_VERSION;
+    event.xclient.data.l[1] = (long)checkwin;
+    event.xclient.data.l[2] = (long)sequence;
+    event.xclient.data.l[3] = phase;
+    event.xclient.data.l[4] = dir * (long)(p * WORKSPACE_TRACK_ONE);
+    XSendEvent(dpy, root, False, SubstructureNotifyMask, &event);
+    XFlush(dpy);
 }
 /* Same-connection ordering guarantees this notification is enqueued before
  * the unmap event. No capture, acknowledgment, XSync or server grab. */
