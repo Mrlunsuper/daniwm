@@ -139,7 +139,7 @@ static const double quarter[17]={1,0.99518473,0.98078528,0.95694034,0.92387953,0
     0.29028468,0.19509032,0.09801714,0};
 /* Antialiased circle masks, one per radius. Triangles are slow on the
  * server (3-8 ms per call), so each radius is drawn only once per open. */
-#define NMASKS 8
+#define NMASKS 12
 static struct { int r; Pixmap pix; Picture pic; } masks[NMASKS];
 static Picture circle_mask(int r) {
     int k=0;
@@ -356,7 +356,8 @@ static int info_of(Window id) {
 static void draw_space(int ws,int x,int y,int cw,int ch,long long now) {
     int weight=highlight(ws,now), selected=weight>=50, ring=selected?S(3):1, r=S(8);
     unsigned long face=blend(BAR_BG,0,35), edge=blend(BAR_BG,BAR_FG,22);
-    rounded(x-ring,y-ring,cw+2*ring,ch+2*ring,r+ring,blend(edge,BAR_ACC,(unsigned)weight));
+    /* One ring radius for both states: each radius costs a mask. */
+    rounded(x-ring,y-ring,cw+2*ring,ch+2*ring,r+S(2),blend(edge,BAR_ACC,(unsigned)weight));
     rounded(x,y,cw,ch,r,face);
     hit(x,y,cw,ch+barfont->height+S(10),ws,None);
     for (Client *c=clients;c;c=c->next) if (c->ws==ws && !c->hidden) {
@@ -369,7 +370,8 @@ static void draw_space(int ws,int x,int y,int cw,int ch,long long now) {
         if (wx+ww>x+cw) ww=x+cw-wx;
         if (wy+wh>y+ch) wh=y+ch-wy;
         if (ww<3 || wh<3) continue;
-        rounded(wx+1,wy+1,ww-2,wh-2,S(3),tile_color(infos[i].cls));
+        if (ww-2>=2*S(3) && wh-2>=2*S(3)) rounded(wx+1,wy+1,ww-2,wh-2,S(3),tile_color(infos[i].cls));
+        else rect(wx+1,wy+1,ww-2,wh-2,tile_color(infos[i].cls));
         if (ww>S(30) && wh>barfont->height+S(6)) {
             char ab[5];
             abbrev(infos[i].cls,ab);
@@ -389,7 +391,7 @@ static void draw_space(int ws,int x,int y,int cw,int ch,long long now) {
 static void draw_window(int i,int ws,int x,int y,int w,int h,int focused) {
     int r=S(12), fh=barfont->height, ring=focused?S(3):1, texth=fh+S(16);
     unsigned long panel=blend(BAR_BG,BAR_FG,8);
-    rounded(x-ring,y-ring,w+2*ring,h+2*ring,r+ring,focused?BAR_ACC:blend(panel,BAR_FG,14));
+    rounded(x-ring,y-ring,w+2*ring,h+2*ring,r+S(2),focused?BAR_ACC:blend(panel,BAR_FG,14));
     rounded(x,y,w,h,r,panel);
     hit(x,y,w,h,ws,infos[i].id);
     int body=h-texth, tile=body-S(24);
@@ -399,7 +401,7 @@ static void draw_window(int i,int ws,int x,int y,int w,int h,int focused) {
         char ab[5];
         abbrev(infos[i].cls,ab);
         int bx=x+(w-tile)/2, by=y+(body-tile)/2+S(4);
-        rounded(bx,by,tile,tile,tile/4,tile_color(infos[i].cls));
+        rounded(bx,by,tile,tile,tile>=S(48)?S(20):S(12),tile_color(infos[i].cls));
         XftFont *tf=tile>=S(72)?big():barfont;
         text_center(tf,bx+S(2),by+(tile-tf->height)/2+tf->ascent,tile-S(4),ab,&barcol.ws_acttx);
     }
