@@ -469,7 +469,7 @@ void restart(void) {
 }
 
 /* ---- rules + scratchpad ---- */
-static void matchrules(Window w, int *floating, int *ws, int *layout) {
+static void matchrules(Window w, int *floating, int *ws, int *layout, const Rule **size) {
     XClassHint ch = { 0 };
     char *name = NULL;
     int gotclass = XGetClassHint(dpy, w, &ch);
@@ -483,6 +483,7 @@ static void matchrules(Window w, int *floating, int *ws, int *layout) {
             *floating = rules[i].floating;
             if (rules[i].ws >= 0 && rules[i].ws < NWS) *ws = rules[i].ws;
             if (rules[i].layout >= 0) *layout = rules[i].layout;
+            if (rules[i].fw > 0) *size = &rules[i];
         }
     }
     if (ch.res_class) XFree(ch.res_class);
@@ -575,11 +576,12 @@ void manage(Window w) {
      * Explicit rules override inheritance; _NET_WM_DESKTOP overrides rules,
      * as before (also preserves desktop assignment across WM restarts). */
     int rulefloat = 0, rulews = curws, rulelayout = -1;
+    const Rule *rulesize = NULL;
     if (parent) {
         if (parent->ws >= 0 && parent->ws < NWS) rulews = parent->ws;
         c->mon = parent->mon;
     }
-    matchrules(w, &rulefloat, &rulews, &rulelayout);
+    matchrules(w, &rulefloat, &rulews, &rulelayout, &rulesize);
     { int d = ewmh_read_desktop(w); if (d >= 0 && d < NWS) rulews = d; }
     c->fx = a.x; c->fy = a.y; c->fw = a.width; c->fh = a.height;
     c->cfact = 1.0f;
@@ -593,7 +595,12 @@ void manage(Window w) {
         int ax, ay, aw, ah;
         getarea(c->mon, &ax, &ay, &aw, &ah);
         int fw, fh;
-        if (isscratchpad(w)) { fw = aw * 2 / 3; fh = ah * 2 / 3; }
+        if (rulesize) {
+            fw = rulesize->fwpct ? aw * rulesize->fw / 100 : S(rulesize->fw);
+            fh = rulesize->fhpct ? ah * rulesize->fh / 100 : S(rulesize->fh);
+            if (fw > aw) fw = aw;
+            if (fh > ah) fh = ah;
+        } else if (isscratchpad(w)) { fw = aw * 2 / 3; fh = ah * 2 / 3; }
         else { fw = a.width > 0 ? a.width : aw / 2; fh = a.height > 0 ? a.height : ah / 2; }
         c->fx = ax + (aw - fw) / 2;
         c->fy = ay + (ah - fh) / 2;

@@ -51,7 +51,8 @@ static void strip_comment(char *v) {
     char *h = strchr(p, '#');
     if (h) { *h = 0; trim(v); }
 }
-static void push_rule(char *cls, char *title, int floating, int ws, int layout) {
+static void push_rule(char *cls, char *title, int floating, int ws, int layout,
+                      int fw, int fh, int fwpct, int fhpct) {
     if (nrules == caprules) {
         unsigned nc = caprules ? caprules * 2 : 8;
         Rule *nr = realloc(rules, nc * sizeof(*nr));
@@ -60,7 +61,9 @@ static void push_rule(char *cls, char *title, int floating, int ws, int layout) 
     }
     rules[nrules].cls = cls; rules[nrules].title = title;
     rules[nrules].floating = floating; rules[nrules].ws = ws;
-    rules[nrules].layout = layout; nrules++;
+    rules[nrules].layout = layout;
+    rules[nrules].fw = fw; rules[nrules].fh = fh;
+    rules[nrules].fwpct = fwpct; rules[nrules].fhpct = fhpct; nrules++;
 }
 static void clear_oprules(void) {
     for (unsigned i = 0; i < noprules; i++) free(oprules[i].cls);
@@ -297,9 +300,9 @@ void config_defaults(void) {
     set_cmd(&menucmd, "dmenu_run");
     set_cmd(&scratchcmd, "xterm -name scratchpad");
     free_argv(desktopcmd); desktopcmd = NULL;
-    push_rule(xstrdup("scratchpad"), NULL, 1, -1, -1);
-    push_rule(xstrdup("Gimp"), NULL, 1, -1, -1);
-    push_rule(xstrdup("mpv"), NULL, 1, -1, -1);
+    push_rule(xstrdup("scratchpad"), NULL, 1, -1, -1, 0, 0, 0, 0);
+    push_rule(xstrdup("Gimp"), NULL, 1, -1, -1, 0, 0, 0, 0);
+    push_rule(xstrdup("mpv"), NULL, 1, -1, -1, 0, 0, 0, 0);
     add_default_keys();
 }
 static const char *config_path(char *buf, size_t n) {
@@ -572,15 +575,18 @@ static void parse_rule(const char *val, int lineno, const char *path) {
     char *p2 = p1 ? strchr(p1 + 1, ':') : NULL;
     char *p3 = p2 ? strchr(p2 + 1, ':') : NULL;
     char *p4 = p3 ? strchr(p3 + 1, ':') : NULL;
+    char *p5 = p4 ? strchr(p4 + 1, ':') : NULL;
     if (!p1 || !p2 || !p3) {
-        fprintf(stderr, "daniwm: %s:%d: bad rule '%s' (want class:title:float:ws[:layout])\n", path, lineno, val);
+        fprintf(stderr, "daniwm: %s:%d: bad rule '%s' (want class:title:float:ws[:layout[:size]])\n", path, lineno, val);
         free(s); return;
     }
     *p1 = 0; *p2 = 0; *p3 = 0;
     if (p4) *p4 = 0;
+    if (p5) *p5 = 0;
     char *cls = trim(s), *title = trim(p1 + 1);
     char *fs = trim(p2 + 1), *ws = trim(p3 + 1);
     char *ls = p4 ? trim(p4 + 1) : NULL;
+    char *zs = p5 ? trim(p5 + 1) : NULL;
     int floating;
     if (!strcasecmp(fs, "float") || !strcmp(fs, "1")) floating = 1;
     else if (!strcasecmp(fs, "tile") || !strcasecmp(fs, "tiled") || !strcmp(fs, "0")) floating = 0;
@@ -606,9 +612,25 @@ static void parse_rule(const char *val, int lineno, const char *path) {
             free(s); return;
         }
     }
+    int fw = 0, fh = 0, fwpct = 0, fhpct = 0;
+    if (zs && *zs && strcmp(zs, "*")) {
+        /* WxH: pixels (1000x650) or % of work area (60%x70%) */
+        char *e;
+        long wn = strtol(zs, &e, 10), hn = 0;
+        if (*e == '%') { fwpct = 1; e++; }
+        if (*e == 'x' || *e == 'X') {
+            hn = strtol(e + 1, &e, 10);
+            if (*e == '%') { fhpct = 1; e++; }
+        }
+        if (*e || wn < 1 || hn < 1 || wn > (fwpct ? 100 : 10000) || hn > (fhpct ? 100 : 10000)) {
+            fprintf(stderr, "daniwm: %s:%d: bad rule size '%s' (want WxH or W%%xH%%)\n", path, lineno, zs);
+            free(s); return;
+        }
+        fw = (int)wn; fh = (int)hn;
+    }
     char *c = (strcmp(cls, "*") && *cls) ? xstrdup(cls) : NULL;
     char *t = (strcmp(title, "*") && *title) ? xstrdup(title) : NULL;
-    push_rule(c, t, floating, w, layout);
+    push_rule(c, t, floating, w, layout, fw, fh, fwpct, fhpct);
     free(s);
 }
 /* opacity = class:pct (class/instance substring, pct 1..100) */

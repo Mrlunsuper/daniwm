@@ -8,7 +8,8 @@
 #include <X11/Xlib.h>
 #include <X11/Xft/Xft.h>
 
-typedef struct { char *cls; char *title; int floating; int ws; int layout; } Rule;
+/* fw/fh: float size, 0 = app size; fwpct/fhpct: 1 = value is % of work area */
+typedef struct { char *cls; char *title; int floating; int ws; int layout; int fw, fh, fwpct, fhpct; } Rule;
 typedef struct { char *cls; int pct; } OpacityRule;
 
 typedef struct Client Client;

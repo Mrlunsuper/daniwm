@@ -128,14 +128,15 @@ font = Noto Sans:size=9          # chữ sans như macOS; icon tự lấy từ N
 # Không có Nerd Font vẫn đẹp (tự rớt về chữ C/M/B/V).
 
 # ---------- rules ----------
-# class:title:float:ws[:layout]   (* = bất kỳ; float|tile; ws 1-based, ≤ workspaces; layout = tile|monocle)
+# class:title:float:ws[:layout[:size]]   (* = bất kỳ; float|tile; ws 1-based, ≤ workspaces; layout = tile|monocle)
+# size (chỉ cho float): WxH pixel (1000x650) hoặc % vùng làm việc (60%x70%); bỏ trống = size app tự xin
 rule = scratchpad:*:float:*
 rule = Gimp:*:float:*
 rule = mpv:*:float:*
 rule = org.mozilla.firefox:*:tile:3
 rule = slack:*:tile:1               # tự mở vào ws2 (bỏ nếu không dùng)
 rule = brave-browser:*:tile:3
-rule = thunar:*:float:*
+rule = thunar:*:float:*:*:60%x70%
 rule = helium:*:tile:3
 rule = helium:Sign in:float:*
 # opacity = class:pct (class/instance substring, 1..100); needs compositor = 1

@@ -501,7 +501,7 @@ rule = Gimp:*:float:*
 bind = mod+3:ws3
 ```
 
-`rule = class:title:float:ws[:layout]` (`*` = any, float = `float`|`tile`, ws 1-based, ≤ `workspaces`; optional layout = `tile`|`monocle`).
+`rule = class:title:float:ws[:layout[:size]]` (`*` = any, float = `float`|`tile`, ws 1-based, ≤ `workspaces`; optional layout = `tile`|`monocle`; optional size for floating windows = `WxH` in pixels, such as `1000x650`, or a percent of the work area, such as `60%x70%`. Without size, the window keeps the size that the app asks for).
 `opacity = class:pct` sets `_NET_WM_WINDOW_OPACITY` (1..100) on windows whose class or instance contains `class`. The last match wins. Reload applies it to open windows. A rule replaces a value that the app set. If you remove the rule and reload, the property is deleted. It needs `compositor = 1`.
 `blur = class` blurs what is behind matching windows (sets `_KDE_NET_WM_BLUR_BEHIND_REGION`; apps that set it themselves are blurred too). `blur_strength = 1..4` (default 3). Both need `compositor = 1`, and the window must be translucent to show the blur. Fullscreen, shaped, dock and overview windows are never blurred.
 `bind = mod+key:action` (modifiers `mod/super/alt/ctrl/shift` + X keysym;
