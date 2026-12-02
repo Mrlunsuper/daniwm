@@ -33,16 +33,25 @@ static struct {
 } track;
 
 static double track_pos(void) { return -track.dir * track.dx / TRACK_DISTANCE; }
-/* Let dani-comp finish the slide from where the fingers left it. */
-static void track_release(void) {
-    if (track.on)
-        animation_workspace_track(track.sequence, WORKSPACE_TRACK_RELEASE, track.dir, track_pos());
+/* Past the threshold, and the last move did not clearly go back. */
+static int track_passed(void) {
+    return track_pos() * TRACK_DISTANCE >= SWIPE_THRESHOLD &&
+        -track.dir * track.last_dx >= -fmax(2.0, SWIPE_THRESHOLD * 0.1);
+}
+/* Commit: dani-comp finishes the slide from the finger position. Else
+ * switch back; the slide turns around from where it is. */
+static void track_finish(int commit) {
+    if (!track.on) return;
     track.on = 0;
+    if (commit || curws != track.to)
+        animation_workspace_track(track.sequence, WORKSPACE_TRACK_RELEASE, track.dir, track_pos());
+    else
+        view(track.from);
 }
 /* Switch now when a slide can follow the fingers; else End decides as before. */
 static void track_try_start(Time time) {
     double dx = swipe.total_dx, dy = swipe.total_dy;
-    if (WORKSPACE_STYLE != WORKSPACE_STYLE_SLIDE || overview_is_open() ||
+    if (WORKSPACE_STYLE != WORKSPACE_STYLE_SLIDE || overview_is_open() || overview_committing() ||
         fabs(dx) < TRACK_START || fabs(dx) < 2.0 * fabs(dy)) return;
     int target = swipe_target(curws, NWS, dx < 0 ? SWIPE_LEFT : SWIPE_RIGHT,
                               SWIPE_WRAP, SWIPE_REVERSE);
@@ -64,7 +73,8 @@ void gestures_reset(const char *reason) {
         fprintf(stderr, "daniwm: swipe reset device=%d source=%d reason=%s dx=%g dy=%g\n",
                 swipe.device, swipe.source, reason, swipe.total_dx, swipe.total_dy);
     swipe_reset(&swipe);
-    track_release();
+    /* A drag holds a window of the new workspace: stay there. */
+    track_finish(!strcmp(reason, "drag") || track_passed());
 }
 
 void gestures_configure(void)
@@ -155,7 +165,7 @@ void gestures_event(XGenericEventCookie *cookie)
     };
     if (SWIPE_DEBUG && input.phase == SWIPE_BEGIN && !swipe.active)
         fprintf(stderr, "daniwm: swipe BEGIN device=%d source=%d fingers=%d\n", input.device, input.source, input.fingers);
-    if (input.phase == SWIPE_BEGIN) track_release();
+    if (input.phase == SWIPE_BEGIN) track_finish(track_passed());
     direction = swipe_feed_report(&swipe, &input, SWIPE_THRESHOLD, &ended);
     if (input.phase == SWIPE_UPDATE && swipe.active && !swipe.rejected && !track.on)
         track_try_start(ev->time);
@@ -165,22 +175,16 @@ void gestures_event(XGenericEventCookie *cookie)
         animation_workspace_track(track.sequence, WORKSPACE_TRACK_MOVE, track.dir, track_pos());
         return;
     }
-    if (track.on && input.phase == SWIPE_END) {
+    if (track.on && input.phase == SWIPE_END && ended.active) {
         if (ended.active) track.dx = ended.total_dx;
-        /* Commit past the threshold unless the last move clearly went back. */
-        int commit = curws != track.to || (!input.cancelled &&
-            track_pos() * TRACK_DISTANCE >= SWIPE_THRESHOLD &&
-            -track.dir * track.last_dx >= -fmax(2.0, SWIPE_THRESHOLD * 0.1));
+        /* The normal swipe checks still apply: fingers, cancel, diagonal. */
+        int commit = !input.cancelled && !ended.rejected &&
+            ended.vertical_travel <= fabs(track.dx) * 0.5 && track_passed();
         if (SWIPE_DEBUG)
             fprintf(stderr, "daniwm: swipe track end dx=%g last_dx=%g %s\n",
                     track.dx, track.last_dx, commit ? "commit" : "cancel");
-        if (commit) {
-            track_release();
-        } else {
-            track.on = 0;
-            last_evtime = ev->time;
-            view(track.from);
-        }
+        last_evtime = ev->time;
+        track_finish(commit);
         return;
     }
     open = overview_is_open();

@@ -56,6 +56,8 @@ int main(void) {
     assert(!workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p));
     m[4] = WORKSPACE_TRACK_ONE;
     assert(workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p) && dir == 1 && p == 1.0);
+    m[4] = 0; /* no side: dani-comp keeps the one it has */
+    assert(workspace_track_decode(m, OWNER, &seq, &phase, &dir, &p) && dir == 0 && p == 0.0);
     puts("PASS: Phase 3-I settings cap, PREPARE owner/epoch/length/member checks, sequence order, swipe track");
     return 0;
 }

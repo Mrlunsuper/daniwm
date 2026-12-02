@@ -592,7 +592,7 @@ static void slide_track(const long *l) {
     track_msg.dir = dir; track_msg.p = p; track_msg.at = now;
     if (!slide.active || slide.sequence != sequence) return;
     /* The first MOVE comes after the scene starts: it turns tracking on. */
-    if (dir != slide.dir) { /* the fingers set the side (wrap, reverse) */
+    if (dir && dir != slide.dir) { /* the fingers set the side (wrap, reverse) */
         for (unsigned i = 0; i < EXIT_COUNT; i++) exits.layers[i].slide = -exits.layers[i].slide;
         slide.dir = dir;
     }

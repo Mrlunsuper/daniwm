@@ -33,6 +33,7 @@ void view(int n) {
     if (view_moves) { curws = n; animation_workspace_sequence = 5; }
 }
 int WORKSPACE_STYLE;
+int overview_committing(void) { return 0; }
 static int can_prepare = 1, tracks, track_phase, track_dir;
 static double track_p;
 int animation_workspace_can_prepare(int old, int new) { (void)old; (void)new; return can_prepare; }
@@ -279,6 +280,21 @@ int main(void)
     event(XI_GestureSwipeBegin, 3, 0);
     event(XI_GestureSwipeUpdate, 3, -100); assert(calls == 6);
     event(XI_GestureSwipeEnd, 3, 0); assert(calls == 7 && curws == 2 && !tracks);
+    can_prepare = 1; curws = 1;
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -100); assert(calls == 8 && curws == 2);
+    event(XI_GestureSwipeUpdate, 4, -50); /* a fourth finger rejects the swipe */
+    event(XI_GestureSwipeEnd, 4, 0);
+    assert(calls == 9 && curws == 1);
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -20); assert(calls == 10 && curws == 2);
+    gestures_reset("hierarchy-change"); /* below the threshold: go back */
+    assert(calls == 11 && curws == 1);
+    event(XI_GestureSwipeBegin, 3, 0);
+    event(XI_GestureSwipeUpdate, 3, -20); assert(calls == 12 && curws == 2);
+    gestures_reset("drag"); /* a drag stays on the new workspace */
+    assert(calls == 12 && curws == 2 && track_phase == 2);
+    event(XI_GestureSwipeEnd, 3, 0); assert(calls == 12);
     WORKSPACE_STYLE = 0; view_moves = 0; can_prepare = 1;
     puts("gestures: ok");
 }

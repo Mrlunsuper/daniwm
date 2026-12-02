@@ -55,15 +55,22 @@ values are rejected. `swipe_wrap` permits crossing the first/last workspace;
 loading settings and reconfigures delivery after workspace arrays are rebuilt.
 
 With `animation_workspace_style = slide` and dani-comp, a left/right swipe
-follows the fingers. After about 10 units of horizontal travel, the WM switches
-the workspace at once (focus and input move then), and the two workspaces move
-with the fingers. When you lift the fingers past `swipe_threshold`, the slide
-ends on the new workspace. When you lift them before the threshold, or the last
-move goes back, the WM switches back and the slide returns from where it is.
-About 400 units of travel move a full screen width. If dani-comp gets no update
-for 2 seconds, it finishes the slide. A switch that cannot slide (fullscreen,
-more than 8 windows, overview open, no neighbor workspace) uses the normal
-swipe rules above. There is no stretch at the first or last workspace.
+follows the fingers:
+
+- After about 10 units of horizontal travel, the WM switches the workspace.
+  Focus and input move to the new workspace at this time.
+- The two workspaces then move with the fingers. About 400 units of travel move
+  a full screen width.
+- Lift the fingers past `swipe_threshold` to stay on the new workspace.
+- Lift them before the threshold, or move back at the end, to go back. The
+  slide returns from where it is.
+- The normal swipe checks still apply. A wrong finger count, a cancel or a
+  diagonal stroke also goes back.
+- If dani-comp gets no update for 2 seconds, it finishes the slide.
+
+Some switches cannot slide: a fullscreen window, more than 8 windows, an open
+overview, or no workspace on that side. Then the normal swipe rules above
+apply. There is no stretch at the first or last workspace.
 
 XI2.4 headers/server support and actual touchpad gesture delivery are required;
 compilation and offline tests do not establish physical delivery. Some apps
