@@ -17,7 +17,7 @@ static Window overlay;
 static Pixmap backing;
 static GC gc;
 static XftDraw *xd;
-static int active, pending, width, height, cols, mon_x, mon_y;
+static int active, pending, width, height, mon_x, mon_y;
 static int committing; /* view() runs from a click or key in the overview */
 static struct { int x,y,w,h,ws; Window id; } hits[HITS];
 static int nhits;
@@ -316,98 +316,98 @@ static void expose_move(int d) {
     for (Client *c=clients;c;c=c->next) if (c->ws==curws) n++;
     if (esel+d>=0 && esel+d<n) { esel+=d; draw(); }
 }
-/* Class name (and title when wanted) of one client; caller frees with XFree. */
-static const char *client_class(Client *c,XClassHint *hint) {
-    return XGetClassHint(dpy,c->win,hint) && hint->res_class?hint->res_class:"?";
-}
-static void hint_free(XClassHint *hint) {
-    if (hint->res_class) XFree(hint->res_class);
-    if (hint->res_name) XFree(hint->res_name);
+/* Window facts read once per opening: the strip and the cards redraw on
+ * every highlight frame and must not ask the server each time. */
+#define INFOS 256
+static struct { Window id; int ok,x,y,w,h; char cls[64], title[160]; } infos[INFOS];
+static int ninfos;
+static void copy_name(char *dst,size_t n,const char *src) { snprintf(dst,n,"%s",src); }
+static int info_of(Window id) {
+    for (int i=0;i<ninfos;i++) if (infos[i].id==id) return i;
+    if (ninfos==INFOS) return -1;
+    int i=ninfos++;
+    memset(&infos[i],0,sizeof infos[i]);
+    infos[i].id=id;
+    trap_errors(dpy);
+    XWindowAttributes a={0};
+    if (XGetWindowAttributes(dpy,id,&a)) {
+        infos[i].ok=1; infos[i].x=a.x; infos[i].y=a.y;
+        infos[i].w=a.width+2*a.border_width; infos[i].h=a.height+2*a.border_width;
+    }
+    XClassHint hint={0};
+    copy_name(infos[i].cls,sizeof infos[i].cls,
+              XGetClassHint(dpy,id,&hint) && hint.res_class?hint.res_class:"?");
+    if (hint.res_class) XFree(hint.res_class);
+    if (hint.res_name) XFree(hint.res_name);
+    unsigned char *title=NULL; Atom type; int format; unsigned long nn,after;
+    char *name=NULL;
+    if (XGetWindowProperty(dpy,id,A_NET_WM_NAME,0,128,False,AnyPropertyType,&type,&format,&nn,&after,&title)==Success && title && format==8)
+        copy_name(infos[i].title,sizeof infos[i].title,(const char *)title);
+    else if (XFetchName(dpy,id,&name) && name && *name) /* WM_NAME (xterm) */
+        copy_name(infos[i].title,sizeof infos[i].title,name);
+    else memcpy(infos[i].title,infos[i].cls,sizeof infos[i].cls);
+    if (title) XFree(title);
+    if (name) XFree(name);
+    untrap_errors(dpy);
+    return i;
 }
 /* One workspace in the top strip: a small screen with its windows as
- * blocks at their real place, and the name below. */
+ * blocks at their real place, and the number and name below. */
 static void draw_space(int ws,int x,int y,int cw,int ch,long long now) {
     int weight=highlight(ws,now), selected=weight>=50, ring=selected?S(3):1, r=S(8);
     unsigned long face=blend(BAR_BG,0,35), edge=blend(BAR_BG,BAR_FG,22);
     rounded(x-ring,y-ring,cw+2*ring,ch+2*ring,r+ring,blend(edge,BAR_ACC,(unsigned)weight));
     rounded(x,y,cw,ch,r,face);
     hit(x,y,cw,ch+barfont->height+S(10),ws,None);
-    trap_errors(dpy);
     for (Client *c=clients;c;c=c->next) if (c->ws==ws && !c->hidden) {
-        XWindowAttributes a={0};
-        if (!XGetWindowAttributes(dpy,c->win,&a)) continue;
-        int wx=x+(a.x-mon_x)*cw/width, wy=y+(a.y-mon_y)*ch/height;
-        int ww=(a.width+2*a.border_width)*cw/width, wh=(a.height+2*a.border_width)*ch/height;
+        int i=info_of(c->win);
+        if (i<0 || !infos[i].ok) continue;
+        int wx=x+(infos[i].x-mon_x)*cw/width, wy=y+(infos[i].y-mon_y)*ch/height;
+        int ww=infos[i].w*cw/width, wh=infos[i].h*ch/height;
         if (wx<x) { ww-=x-wx; wx=x; }
         if (wy<y) { wh-=y-wy; wy=y; }
         if (wx+ww>x+cw) ww=x+cw-wx;
         if (wy+wh>y+ch) wh=y+ch-wy;
         if (ww<3 || wh<3) continue;
-        XClassHint hint={0};
-        const char *cls=client_class(c,&hint);
-        unsigned long fill=tile_color(cls);
-        rounded(wx+1,wy+1,ww-2,wh-2,S(3),fill);
-        if (wh>S(8)) rect(wx+S(3),wy+1,ww-S(6),S(2),blend(fill,0xffffff,25)); /* title bar */
+        rounded(wx+1,wy+1,ww-2,wh-2,S(3),tile_color(infos[i].cls));
         if (ww>S(30) && wh>barfont->height+S(6)) {
             char ab[5];
-            abbrev(cls,ab);
+            abbrev(infos[i].cls,ab);
             text_center(barfont,wx,wy+(wh-barfont->height)/2+barfont->ascent,ww,ab,&barcol.ws_acttx);
         }
-        hint_free(&hint);
     }
-    untrap_errors(dpy);
-    char label[64];
+    char label[80];
     const char *name=ws_name(ws);
-    if (name && *name) snprintf(label,sizeof label,"%s",name);
+    if (name && *name) snprintf(label,sizeof label,"%d  %s",ws+1,name);
     else snprintf(label,sizeof label,"Workspace %d",ws+1);
     text_center(barfont,x,y+ch+S(8)+barfont->ascent,cw,label,
                 selected||ws==curws?&barcol.title:&barcol.task_text);
-    if (ws==curws) /* small dot under the current desktop */
+    if (ws==curws) /* small dot under the current workspace */
         rounded(x+cw/2-S(2),y+ch+S(10)+barfont->height,S(4),S(4),S(2),BAR_ACC);
 }
-/* One window of the chosen workspace: a title bar and a big app tile. */
-static void draw_window(Client *c,int ws,int x,int y,int w,int h,int focused) {
-    XftFont *f=big();
-    int r=S(12), fh=barfont->height, hh=fh+S(14), ring=focused?S(3):1;
-    unsigned long panel=blend(BAR_BG,BAR_FG,8), head=blend(panel,BAR_FG,6);
+/* One window of the chosen workspace: an app tile and the title below. */
+static void draw_window(int i,int ws,int x,int y,int w,int h,int focused) {
+    int r=S(12), fh=barfont->height, ring=focused?S(3):1, texth=fh+S(16);
+    unsigned long panel=blend(BAR_BG,BAR_FG,8);
     rounded(x-ring,y-ring,w+2*ring,h+2*ring,r+ring,focused?BAR_ACC:blend(panel,BAR_FG,14));
     rounded(x,y,w,h,r,panel);
-    rounded(x,y,w,hh+r,r,head);
-    rect(x,y+hh,w,r,panel);
-    rect(x,y+hh,w,1,blend(head,BAR_FG,10));
-    hit(x,y,w,h,ws,c->win);
-    XClassHint hint={0};
-    const char *cls=client_class(c,&hint);
-    unsigned char *title=NULL; Atom type; int format; unsigned long nn,after;
-    char *name=NULL;
-    const char *t=cls;
-    if (XGetWindowProperty(dpy,c->win,A_NET_WM_NAME,0,128,False,AnyPropertyType,&type,&format,&nn,&after,&title)==Success && title && format==8)
-        t=(const char *)title;
-    else if (XFetchName(dpy,c->win,&name) && name && *name) t=name; /* WM_NAME (xterm) */
-    /* Three traffic-light dots, then the title. */
-    static const unsigned long dots[3]={0xFF5F57,0xFEBC2E,0x28C840};
-    int d=S(10), dy=y+(hh-d)/2;
-    for (int i=0;i<3;i++) rounded(x+S(12)+i*(d+S(6)),dy,d,d,d/2,dots[i]);
-    int tx=x+S(12)+3*(d+S(6))+S(4);
-    text_fit(barfont,tx,y+(hh-fh)/2+barfont->ascent,x+w-S(12)-tx,t,
-             focused?&barcol.title:&barcol.task_text,0);
-    int body=h-hh, tile=body-S(32);
+    hit(x,y,w,h,ws,infos[i].id);
+    int body=h-texth, tile=body-S(24);
     if (tile>S(96)) tile=S(96);
     if (tile>w-S(24)) tile=w-S(24);
     if (tile>=S(24)) {
         char ab[5];
-        abbrev(cls,ab);
-        int bx=x+(w-tile)/2, by=y+hh+(body-tile)/2;
-        rounded(bx,by,tile,tile,tile/4,tile_color(cls));
-        XftFont *tf=tile>=S(72)?f:barfont;
+        abbrev(infos[i].cls,ab);
+        int bx=x+(w-tile)/2, by=y+(body-tile)/2+S(4);
+        rounded(bx,by,tile,tile,tile/4,tile_color(infos[i].cls));
+        XftFont *tf=tile>=S(72)?big():barfont;
         text_center(tf,bx+S(2),by+(tile-tf->height)/2+tf->ascent,tile-S(4),ab,&barcol.ws_acttx);
     }
-    if (title) XFree(title);
-    if (name) XFree(name);
-    hint_free(&hint);
+    text_center(barfont,x+S(12),y+h-S(8)-fh+barfont->ascent,w-S(24),infos[i].title,
+                focused?&barcol.title:&barcol.task_text);
 }
-/* Mission Control layout: desktops in a strip on top, the chosen
- * desktop's windows spread out below. */
+/* Mission Control layout: workspaces in a strip on top, the chosen
+ * workspace's windows spread out below. */
 static void draw(void) {
     if (!active) return;
     nhits=0;
@@ -427,7 +427,7 @@ static void draw(void) {
     rounded(sx-S(18),sy-S(12),stripw+S(36),striph,S(18),blend(BAR_BG,0,20));
     for (int ws=0;ws<NWS && ws<MAXWS;ws++)
         draw_space(ws,sx+ws*(cw+gap),sy+S(4),cw,ch,now);
-    /* Windows of the chosen desktop. */
+    /* Windows of the chosen workspace. */
     int top=sy+striph+S(36), aw=width-4*margin, ah=height-top-margin;
     int n=0;
     for (Client *c=clients;c;c=c->next) if (c->ws==pending) n++;
@@ -445,24 +445,23 @@ static void draw(void) {
     if (w>S(560)) { w=S(560); h=w*10/16; }
     int gy=top+(ah-(grows*h+(grows-1)*wgap))/2;
     Client *focused=pending==curws?sel:ws_sel[pending];
-    trap_errors(dpy);
-    int i=0;
+    int k=0;
     for (Client *c=clients;c;c=c->next) if (c->ws==pending) {
-        int row=i/gcols, inrow=n-row*gcols;
+        int row=k/gcols, inrow=n-row*gcols;
         if (inrow>gcols) inrow=gcols;
-        int x=(width-(inrow*w+(inrow-1)*wgap))/2+(i%gcols)*(w+wgap), y=gy+row*(h+wgap);
+        int x=(width-(inrow*w+(inrow-1)*wgap))/2+(k%gcols)*(w+wgap), y=gy+row*(h+wgap);
+        k++;
+        int i=info_of(c->win);
+        if (i<0) continue;
         /* Keep the window's own shape inside its cell. */
-        XWindowAttributes a={0};
-        int fw=w, fh2=h, minh=fh+S(14)+S(40);
-        if (XGetWindowAttributes(dpy,c->win,&a) && a.width>0 && a.height>0) {
-            fh2=w*a.height/a.width;
-            if (fh2>h) { fh2=h; fw=h*a.width/a.height; }
+        int fw=w, fh2=h, minh=fh+S(16)+S(40);
+        if (infos[i].ok && infos[i].w>0 && infos[i].h>0) {
+            fh2=w*infos[i].h/infos[i].w;
+            if (fh2>h) { fh2=h; fw=h*infos[i].w/infos[i].h; }
             if (fh2<minh) fh2=minh>h?h:minh;
         }
-        draw_window(c,pending,x+(w-fw)/2,y+(h-fh2)/2,fw,fh2,c==focused);
-        i++;
+        draw_window(i,pending,x+(w-fw)/2,y+(h-fh2)/2,fw,fh2,c==focused);
     }
-    untrap_errors(dpy);
     XCopyArea(dpy,backing,overlay,gc,0,0,width,height,0,0);
 }
 void overview_top(void) { if (active) XRaiseWindow(dpy,overlay); }
@@ -472,7 +471,7 @@ void overview_hide(int unused) {
         hover_lock_arm(); /* Destroying the cover must not change stationary hover focus. */
         XUngrabKeyboard(dpy,CurrentTime);
     }
-    active=0; commit_key=0; from_sel=-1; expose=0;
+    active=0; commit_key=0; from_sel=-1; expose=0; ninfos=0;
     if (bigfont) { XftFontClose(dpy,bigfont); bigfont=NULL; }
     /* Failed asynchronous creation can leave nonzero but invalid handles. */
     trap_errors(dpy);
@@ -496,7 +495,6 @@ void overview_show(int unused) {
     int m=mon_by_pointer();
     width=mons[m].w; height=mons[m].h;
     if (width<1 || height<1) return;
-    cols=NWS; /* one row of desktops: Up/Down do nothing */
     mon_x=mons[m].x; mon_y=mons[m].y;
     XSetWindowAttributes a={0}; a.override_redirect=True; a.background_pixel=BAR_BG;
     a.event_mask=ExposureMask|ButtonPressMask|PointerMotionMask|KeyPressMask|KeyReleaseMask;
@@ -563,8 +561,6 @@ int overview_event(XEvent *e) {
         }
         else if (k==XK_Left) overview_select(pending-1);
         else if (k==XK_Right) overview_select(pending+1);
-        else if (k==XK_Up) overview_select(pending-cols);
-        else if (k==XK_Down) overview_select(pending+cols);
         return 1;
     }
     case KeyRelease:
