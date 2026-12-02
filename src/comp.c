@@ -5,6 +5,7 @@
  *   - fade-in khi map (~160ms)
  *   - dim cửa sổ inactive (mặc định 0.92, tắt khi focus/fullscreen)
  *   - tôn trọng _NET_WM_WINDOW_OPACITY (transset, rules opacity...)
+ *   - blur behind cho cửa sổ có _KDE_NET_WM_BLUR_BEHIND_REGION (thu nhỏ/phóng bilinear)
  *   - công bố _NET_WM_CM_Sn theo EWMH (nhường nếu đã có compositor khác)
  *
  * Cách chạy:
@@ -59,6 +60,7 @@
 #include "workspace-animation.h"
 #include "overview-animation.h"
 #include "corner-settings.h"
+#include "blur-settings.h"
 
 static Display *dpy;
 static Window root;
@@ -99,6 +101,9 @@ static int opt_workspace_ms;
 static Atom A_OV_SETTINGS, A_OV_ROLE;
 static Atom A_CORNER_SETTINGS;
 static int opt_radius = 0; /* rounded corner radius, 0 = square */
+static Atom A_BLUR_SETTINGS, A_BLUR; /* A_BLUR: _KDE_NET_WM_BLUR_BEHIND_REGION */
+static int opt_blur = BLUR_STRENGTH_DEFAULT; /* 1..4 */
+#define BLUR_LEVELS_MAX (BLUR_STRENGTH_MAX + 1)
 static int opt_overview_ms;
 /* Outgoing images of one workspace switch, held until all members unmap
  * and the desktop commits. Then they enter the exit pool together. */
@@ -158,9 +163,12 @@ static struct {
 /* render: double-buffer — dựng frame trên back_buf rồi present 1 blit.
  * Visible root không bao giờ bị clear giữa frame nên hết chớp. */
 static Picture back_pict = None;
+static Picture back_pad = None; /* back_buf, no clip, RepeatPad: blur source */
 static Pixmap back_buf = None;
 static Pixmap bg_pix = None; /* snapshot nền root (wallpaper), chụp lại khi cần */
 static int back_w = 0, back_h = 0;
+static XRenderPictFormat *back_fmt = NULL; /* format of back_pict */
+static int back_depth = 0;
 static GC present_gc = None;
 static int bg_dirty = 1; /* cần chụp lại nền */
 
@@ -274,6 +282,10 @@ struct Win {
     int n_clip;
     int shaped;
     int shape_checked;   /* P6: số lần đã recheck shape sau map (0,1,2 = xong) */
+    int blur;            /* has _KDE_NET_WM_BLUR_BEHIND_REGION */
+    Pixmap blur_pix[BLUR_LEVELS_MAX + 1]; /* down/up-scale chain, level 0 = source */
+    Picture blur_pic[BLUR_LEVELS_MAX + 1];
+    int blur_w, blur_h, blur_n;
     Win *next;
 };
 static Win *wins;
@@ -607,6 +619,18 @@ static void animation_settings_read(void) {
         opt_radius = radius;
         dirty = full_dirty = 1;
     }
+    int blur = BLUR_STRENGTH_DEFAULT;
+    data = NULL;
+    if (owner && A_BLUR_SETTINGS && XGetWindowProperty(dpy, root, A_BLUR_SETTINGS, 0,
+        3, False, XA_CARDINAL, &type, &format, &n, &extra, &data) == Success &&
+        type == XA_CARDINAL && format == 32 &&
+        blur_settings_valid((unsigned long *)data, n, extra, owner))
+        blur = (int)((unsigned long *)data)[2];
+    if (data) XFree(data);
+    if (blur != opt_blur) {
+        opt_blur = blur;
+        dirty = full_dirty = 1;
+    }
     int changed = enabled != opt_fade || reduced != opt_reduce_motion ||
         duration != opt_fade_ms || closing != opt_close_ms || owner != settings_owner ||
         workspace != opt_workspace_ms || overview != opt_overview_ms;
@@ -627,8 +651,18 @@ static void animation_settings_read(void) {
     }
 }
 
+static void blur_free(Win *w) {
+    for (int i = 0; i < w->blur_n; i++) {
+        if (w->blur_pic[i]) XRenderFreePicture(dpy, w->blur_pic[i]);
+        if (w->blur_pix[i]) XFreePixmap(dpy, w->blur_pix[i]);
+        w->blur_pic[i] = None; w->blur_pix[i] = None;
+    }
+    w->blur_w = w->blur_h = w->blur_n = 0;
+}
+
 static void win_free_pix(Win *w) {
     layout_release(w);
+    blur_free(w);
     w->painted = 0;
     if (w->pict) { XRenderFreePicture(dpy, w->pict); w->pict = None; }
     if (w->pixmap) { XFreePixmap(dpy, w->pixmap); w->pixmap = None; }
@@ -705,6 +739,17 @@ static int has_atom(Window id, Atom prop, Atom val) {
     return found;
 }
 
+/* Property exists (an empty one counts: empty blur region = whole window). */
+static int has_prop(Window id, Atom prop) {
+    Atom rt = None; int rf; unsigned long n = 0, extra = 0;
+    unsigned char *data = NULL;
+    if (prop == None) return 0;
+    if (XGetWindowProperty(dpy, id, prop, 0, 0, False, AnyPropertyType,
+            &rt, &rf, &n, &extra, &data) != Success) return 0;
+    if (data) XFree(data);
+    return rt != None;
+}
+
 /* atom đầu tiên của _NET_WM_WINDOW_TYPE (None nếu không đặt) */
 static Atom read_wintype(Window id) {
     Atom rt; int rf; unsigned long n = 0, extra = 0;
@@ -730,6 +775,7 @@ static void win_refresh_flags(Win *w) {
     w->fullscreen = has_atom(w->id, A_WM_STATE, A_WM_STATE_FS);
     w->dock = has_atom(w->id, A_WM_WINTYPE, A_WM_WINTYPE_DOCK);
     w->wintype = read_wintype(w->id);
+    w->blur = has_prop(w->id, A_BLUR);
 }
 
 static void layout_release(Win *w) {
@@ -1192,6 +1238,7 @@ static void ensure_targets(int w, int h, Visual *vis, int depth) {
     present_buffers_retire(); /* resize: không reuse slot của size cũ */
 #endif
     if (back_pict != None) { XRenderFreePicture(dpy, back_pict); back_pict = None; }
+    if (back_pad != None) { XRenderFreePicture(dpy, back_pad); back_pad = None; }
     if (back_buf != None) { XFreePixmap(dpy, back_buf); back_buf = None; }
     if (bg_pix != None) { XFreePixmap(dpy, bg_pix); bg_pix = None; }
     back_w = back_h = 0;
@@ -1206,6 +1253,12 @@ static void ensure_targets(int w, int h, Visual *vis, int depth) {
     XRenderPictFormat *fmt = XRenderFindVisualFormat(dpy, vis);
     if (fmt)
         back_pict = XRenderCreatePicture(dpy, back_buf, fmt, 0, NULL);
+    back_fmt = fmt; back_depth = depth;
+    if (back_pict != None) {
+        XRenderPictureAttributes pa = {0};
+        pa.repeat = RepeatPad;
+        back_pad = XRenderCreatePicture(dpy, back_buf, fmt, CPRepeat, &pa);
+    }
     if (back_pict == None) {
         XFreePixmap(dpy, back_buf); back_buf = None;
         XFreePixmap(dpy, bg_pix); bg_pix = None;
@@ -1486,6 +1539,107 @@ static int corner_radius(int fw, int fh) {
     if (r > fh / 2) r = fh / 2;
     return r >= 2 ? r : 0;
 }
+/* ---- blur behind ---- */
+static void clip_body(int x, int y, int w, int h, int r);
+/* Strength 1..4 -> 2..5 halvings; the margin covers what they read. */
+static int blur_levels(void) { return opt_blur + 1; }
+static int blur_margin(void) { return 2 << blur_levels(); }
+static int win_blurs(const Win *w) {
+    return w->blur && w->mapped && !w->fullscreen && !w->shaped && !w->overview && !w->dock;
+}
+/* A blurred window reads the frame under it plus a margin. Outside the
+ * damage box back_buf still holds the old frame (with the window on top),
+ * so grow the box over every blur area it touches. */
+static void blur_grow_clip(int area_w, int area_h) {
+    int m = blur_margin(), grew = 1;
+    while (grew) {
+        grew = 0;
+        for (Win *w = wins; w; w = w->next) {
+            if (!win_blurs(w)) continue;
+            int x1 = w->x - m, y1 = w->y - m;
+            int x2 = w->x + w->w + 2 * w->bw + m, y2 = w->y + w->h + 2 * w->bh + m;
+            if (x1 < 0) x1 = 0;
+            if (y1 < 0) y1 = 0;
+            if (x2 > area_w) x2 = area_w;
+            if (y2 > area_h) y2 = area_h;
+            int cx1 = cur_clip.x, cy1 = cur_clip.y;
+            int cx2 = cx1 + cur_clip.width, cy2 = cy1 + cur_clip.height;
+            if (x2 <= cx1 || x1 >= cx2 || y2 <= cy1 || y1 >= cy2) continue;
+            if (x1 >= cx1 && y1 >= cy1 && x2 <= cx2 && y2 <= cy2) continue;
+            if (x1 < cx1) cx1 = x1;
+            if (y1 < cy1) cy1 = y1;
+            if (x2 > cx2) cx2 = x2;
+            if (y2 > cy2) cy2 = y2;
+            cur_clip.x = (short)cx1; cur_clip.y = (short)cy1;
+            cur_clip.width = (unsigned short)(cx2 - cx1);
+            cur_clip.height = (unsigned short)(cy2 - cy1);
+            grew = 1;
+        }
+    }
+}
+static int blur_ensure(Win *w, int area_w, int area_h, int n) {
+    if (w->blur_n == n + 1 && w->blur_w == area_w && w->blur_h == area_h) return 1;
+    blur_free(w);
+    if (!back_fmt) return 0;
+    XRenderPictureAttributes pa = {0};
+    pa.repeat = RepeatPad;
+    int lw = area_w, lh = area_h;
+    for (int i = 0; i <= n; i++) {
+        w->blur_pix[i] = XCreatePixmap(dpy, root, (unsigned)lw, (unsigned)lh, (unsigned)back_depth);
+        w->blur_n = i + 1;
+        if (!w->blur_pix[i]) { blur_free(w); return 0; }
+        w->blur_pic[i] = XRenderCreatePicture(dpy, w->blur_pix[i], back_fmt, CPRepeat, &pa);
+        if (!w->blur_pic[i]) { blur_free(w); return 0; }
+        XRenderSetPictureFilter(dpy, w->blur_pic[i], FilterBilinear, NULL, 0);
+        lw = (lw + 1) / 2; lh = (lh + 1) / 2;
+    }
+    w->blur_w = area_w; w->blur_h = area_h;
+    return 1;
+}
+/* Blur the frame under footprint (x, y, fw, fh): halve it n times with
+ * bilinear, scale it back up, and draw it with the window shape and alpha. */
+static void paint_blur(Win *w, int x, int y, int fw, int fh, int r, double a) {
+    int n = blur_levels(), m = blur_margin();
+    /* Not clamped to the screen: the size stays the same while the window
+     * moves, so the buffers are kept. Off-screen parts repeat the edge. */
+    int sx = x - m, sy = y - m, area_w = fw + 2 * m, area_h = fh + 2 * m;
+    if (back_pad == None) return;
+    while (n > 1 && ((area_w >> n) < 1 || (area_h >> n) < 1)) n--;
+    if (!blur_ensure(w, area_w, area_h, n)) return;
+    int lw[BLUR_LEVELS_MAX + 1], lh[BLUR_LEVELS_MAX + 1];
+    lw[0] = area_w; lh[0] = area_h;
+    for (int i = 1; i <= n; i++) { lw[i] = (lw[i - 1] + 1) / 2; lh[i] = (lh[i - 1] + 1) / 2; }
+    XTransform down = {{{2 << 16, 0, 0}, {0, 2 << 16, 0}, {0, 0, 1 << 16}}};
+    XTransform up = {{{1 << 15, 0, 0}, {0, 1 << 15, 0}, {0, 0, 1 << 16}}};
+    XTransform id = {{{1 << 16, 0, 0}, {0, 1 << 16, 0}, {0, 0, 1 << 16}}};
+    XRenderComposite(dpy, PictOpSrc, back_pad, None, w->blur_pic[0],
+        sx, sy, 0, 0, 0, 0, (unsigned)area_w, (unsigned)area_h);
+    for (int i = 1; i <= n; i++) {
+        XRenderSetPictureTransform(dpy, w->blur_pic[i - 1], &down);
+        XRenderComposite(dpy, PictOpSrc, w->blur_pic[i - 1], None, w->blur_pic[i],
+            0, 0, 0, 0, 0, 0, (unsigned)lw[i], (unsigned)lh[i]);
+    }
+    for (int i = n; i >= 1; i--) {
+        XRenderSetPictureTransform(dpy, w->blur_pic[i], &up);
+        XRenderComposite(dpy, PictOpSrc, w->blur_pic[i], None, w->blur_pic[i - 1],
+            0, 0, 0, 0, 0, 0, (unsigned)lw[i - 1], (unsigned)lh[i - 1]);
+    }
+    XRenderSetPictureTransform(dpy, w->blur_pic[0], &id);
+    Picture src = w->blur_pic[0];
+    int ox = x - sx, oy = y - sy;
+    if (r) clip_body(x, y, fw, fh, r);
+    XRenderComposite(dpy, PictOpOver, src, a < 0.999 ? alpha_mask(a) : None, back_pict,
+        ox, oy, 0, 0, x, y, (unsigned)fw, (unsigned)fh);
+    if (!r) return;
+    back_clip_reset();
+    Picture cm = corner_mask(r, r, 0, a);
+    if (!cm) return;
+    for (int k = 0; k < 4; k++) {
+        int cx = (k & 1) ? fw - r : 0, cy = (k >> 1) ? fh - r : 0;
+        XRenderComposite(dpy, PictOpOver, src, cm, back_pict, ox + cx, oy + cy,
+            (k & 1) * r, (k >> 1) * r, x + cx, y + cy, (unsigned)r, (unsigned)r);
+    }
+}
 /* Clip back_pict to the footprint minus its 4 corner squares. */
 static void clip_body(int x, int y, int w, int h, int r) {
     XRectangle body[3] = {
@@ -1738,6 +1892,7 @@ static void repaint(void) {
             full = 1; /* hộp rỗng sau khi kẹp -> vẽ full cho chắc */
         }
     }
+    if (cur_clip_on) blur_grow_clip(ra.width, ra.height);
     back_clip_reset(); /* clip back_pict về hộp (hoặc bỏ clip nếu full) */
     /* P4: tìm cửa sổ đục trên cùng phủ TRỌN vùng vẽ (box). Có -> bỏ qua mọi
      * cửa sổ dưới nó và bỏ luôn copy nền (bị che hết). */
@@ -1852,6 +2007,11 @@ static void repaint(void) {
                 (unsigned long)w->id, dx, dy, fw, fh, a, w->shaped);
         int rr = win_rounded(w) ? corner_radius(fw, fh) : 0;
         if (should_shadow(w) && a > 0.05) paint_shadow(dx, dy, fw, fh, rr);
+        if (win_blurs(w)) { /* full blur under any opacity; only the fade dims it */
+            double op = (double)w->opacity / (double)OPAQUE;
+            double ba = op > 0.0 ? a / op : a;
+            paint_blur(w, dx, dy, fw, fh, rr, ba > 1.0 ? 1.0 : ba);
+        }
         /* shaped window: clip picture ĐÍCH (back_buf) theo bounding shape
          * dịch sang toạ độ root — clip trên picture nguồn bị Xvfb bỏ qua
          * với pixmap redirect (đã đo thử; picom cũng clip phía đích). */
@@ -2177,6 +2337,8 @@ int main(int argc, char **argv) {
     A_MON_EPOCH = XInternAtom(dpy, MONITOR_EPOCH_ATOM, False);
     A_OV_SETTINGS = XInternAtom(dpy, OVERVIEW_SETTINGS_ATOM, False);
     A_CORNER_SETTINGS = XInternAtom(dpy, CORNER_SETTINGS_ATOM, False);
+    A_BLUR_SETTINGS = XInternAtom(dpy, BLUR_SETTINGS_ATOM, False);
+    A_BLUR = XInternAtom(dpy, "_KDE_NET_WM_BLUR_BEHIND_REGION", False);
     A_OV_ROLE = XInternAtom(dpy, OVERVIEW_ROLE_ATOM, False);
     int formats_n;
     XPixmapFormatValues *formats = XListPixmapFormats(dpy, &formats_n);
@@ -2528,7 +2690,8 @@ int main(int argc, char **argv) {
                 } else if (opt_wm_settings && e->window == root &&
                     (e->atom == A_ANIMATION_SETTINGS || e->atom == A_CLOSE_SETTINGS ||
                      e->atom == A_LAYOUT_SETTINGS || e->atom == A_WS_SETTINGS ||
-                     e->atom == A_OV_SETTINGS || e->atom == A_CORNER_SETTINGS)) {
+                     e->atom == A_OV_SETTINGS || e->atom == A_CORNER_SETTINGS ||
+                     e->atom == A_BLUR_SETTINGS)) {
                     animation_settings_read();
                 } else if (e->window == root && e->atom == A_LAYOUT_TRANSACTION) {
                     layout_transaction_read();
@@ -2556,7 +2719,8 @@ int main(int argc, char **argv) {
                     /* feh đổi wallpaper: snapshot nền cũ đã stale */
                     bg_dirty = 1;
                     dirty = 1;
-                } else if (e->atom == A_OPACITY || e->atom == A_WM_STATE || e->atom == A_WM_WINTYPE) {
+                } else if (e->atom == A_OPACITY || e->atom == A_WM_STATE || e->atom == A_WM_WINTYPE ||
+                           (A_BLUR != None && e->atom == A_BLUR)) {
                     Win *w = win_get(e->window);
                     if (w) win_refresh_flags(w);
                     dirty = 1; full_dirty = 1; /* opacity/state đổi cả cửa sổ */

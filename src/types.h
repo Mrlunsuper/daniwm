@@ -9,6 +9,7 @@
 #include <X11/Xft/Xft.h>
 
 typedef struct { char *cls; char *title; int floating; int ws; int layout; } Rule;
+typedef struct { char *cls; int pct; } OpacityRule;
 
 typedef struct Client Client;
 struct Client {
@@ -21,6 +22,8 @@ struct Client {
     int mon;        /* monitor index */
     int fx, fy, fw, fh; /* saved floating geometry */
     float cfact; /* tiled height weight, 0.25..4.0, 1.0 = equal */
+    int opacity_set; /* WM wrote _NET_WM_WINDOW_OPACITY from an opacity rule */
+    int blur_set;    /* WM wrote _KDE_NET_WM_BLUR_BEHIND_REGION from a blur rule */
     Client *next;
 };
 
