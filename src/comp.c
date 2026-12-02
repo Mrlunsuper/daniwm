@@ -163,6 +163,7 @@ static struct {
 /* render: double-buffer — dựng frame trên back_buf rồi present 1 blit.
  * Visible root không bao giờ bị clear giữa frame nên hết chớp. */
 static Picture back_pict = None;
+static Picture back_pad = None; /* back_buf, no clip, RepeatPad: blur source */
 static Pixmap back_buf = None;
 static Pixmap bg_pix = None; /* snapshot nền root (wallpaper), chụp lại khi cần */
 static int back_w = 0, back_h = 0;
@@ -1237,6 +1238,7 @@ static void ensure_targets(int w, int h, Visual *vis, int depth) {
     present_buffers_retire(); /* resize: không reuse slot của size cũ */
 #endif
     if (back_pict != None) { XRenderFreePicture(dpy, back_pict); back_pict = None; }
+    if (back_pad != None) { XRenderFreePicture(dpy, back_pad); back_pad = None; }
     if (back_buf != None) { XFreePixmap(dpy, back_buf); back_buf = None; }
     if (bg_pix != None) { XFreePixmap(dpy, bg_pix); bg_pix = None; }
     back_w = back_h = 0;
@@ -1252,6 +1254,11 @@ static void ensure_targets(int w, int h, Visual *vis, int depth) {
     if (fmt)
         back_pict = XRenderCreatePicture(dpy, back_buf, fmt, 0, NULL);
     back_fmt = fmt; back_depth = depth;
+    if (back_pict != None) {
+        XRenderPictureAttributes pa = {0};
+        pa.repeat = RepeatPad;
+        back_pad = XRenderCreatePicture(dpy, back_buf, fmt, CPRepeat, &pa);
+    }
     if (back_pict == None) {
         XFreePixmap(dpy, back_buf); back_buf = None;
         XFreePixmap(dpy, bg_pix); bg_pix = None;
@@ -1593,13 +1600,10 @@ static int blur_ensure(Win *w, int area_w, int area_h, int n) {
  * bilinear, scale it back up, and draw it with the window shape and alpha. */
 static void paint_blur(Win *w, int x, int y, int fw, int fh, int r, double a) {
     int n = blur_levels(), m = blur_margin();
-    int sx = x - m, sy = y - m, sx2 = x + fw + m, sy2 = y + fh + m;
-    if (sx < 0) sx = 0;
-    if (sy < 0) sy = 0;
-    if (sx2 > back_w) sx2 = back_w;
-    if (sy2 > back_h) sy2 = back_h;
-    int area_w = sx2 - sx, area_h = sy2 - sy;
-    if (area_w <= 0 || area_h <= 0) return;
+    /* Not clamped to the screen: the size stays the same while the window
+     * moves, so the buffers are kept. Off-screen parts repeat the edge. */
+    int sx = x - m, sy = y - m, area_w = fw + 2 * m, area_h = fh + 2 * m;
+    if (back_pad == None) return;
     while (n > 1 && ((area_w >> n) < 1 || (area_h >> n) < 1)) n--;
     if (!blur_ensure(w, area_w, area_h, n)) return;
     int lw[BLUR_LEVELS_MAX + 1], lh[BLUR_LEVELS_MAX + 1];
@@ -1608,7 +1612,8 @@ static void paint_blur(Win *w, int x, int y, int fw, int fh, int r, double a) {
     XTransform down = {{{2 << 16, 0, 0}, {0, 2 << 16, 0}, {0, 0, 1 << 16}}};
     XTransform up = {{{1 << 15, 0, 0}, {0, 1 << 15, 0}, {0, 0, 1 << 16}}};
     XTransform id = {{{1 << 16, 0, 0}, {0, 1 << 16, 0}, {0, 0, 1 << 16}}};
-    XCopyArea(dpy, back_buf, w->blur_pix[0], present_gc, sx, sy, (unsigned)area_w, (unsigned)area_h, 0, 0);
+    XRenderComposite(dpy, PictOpSrc, back_pad, None, w->blur_pic[0],
+        sx, sy, 0, 0, 0, 0, (unsigned)area_w, (unsigned)area_h);
     for (int i = 1; i <= n; i++) {
         XRenderSetPictureTransform(dpy, w->blur_pic[i - 1], &down);
         XRenderComposite(dpy, PictOpSrc, w->blur_pic[i - 1], None, w->blur_pic[i],
