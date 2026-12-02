@@ -71,6 +71,8 @@ extern int COMPOSITOR, COMP_VSYNC, ANIMATIONS, REDUCE_MOTION, ANIMATION_OPEN_MS,
     ANIMATION_WORKSPACE_MS, ANIMATION_OVERVIEW_MS, CORNER_RADIUS;
 extern Rule *rules;
 extern unsigned nrules, caprules;
+extern OpacityRule *oprules;
+extern unsigned noprules, capoprules;
 extern char **termcmd;
 extern char **menucmd;
 extern char **scratchcmd;

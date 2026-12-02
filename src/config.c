@@ -25,6 +25,7 @@
 #include "layout.h"
 #include "mouse.h"
 #include "tray.h"
+#include "xerr.h"
 
 static char *xstrdup(const char *s) {
     if (!s) return NULL;
@@ -57,6 +58,10 @@ static void push_rule(char *cls, char *title, int floating, int ws, int layout) 
     rules[nrules].cls = cls; rules[nrules].title = title;
     rules[nrules].floating = floating; rules[nrules].ws = ws;
     rules[nrules].layout = layout; nrules++;
+}
+static void clear_oprules(void) {
+    for (unsigned i = 0; i < noprules; i++) free(oprules[i].cls);
+    noprules = 0;
 }
 static void free_argv(char **argv) {
     if (!argv) return;
@@ -231,6 +236,7 @@ static int parse_ws_icon_key(const char *key, const char *val) {
 void config_defaults(void) {
     for (unsigned i = 0; i < nrules; i++) { free(rules[i].cls); free(rules[i].title); }
     nrules = 0;
+    clear_oprules();
     keys_reset();
     for (int i = 0; i < MAXWS; i++) { free(ws_names[i]); ws_names[i] = NULL; }
     for (int i = 0; i < MAXWS; i++) { free(ws_icons[i]); ws_icons[i] = NULL; }
@@ -577,6 +583,30 @@ static void parse_rule(const char *val, int lineno, const char *path) {
     push_rule(c, t, floating, w, layout);
     free(s);
 }
+/* opacity = class:pct (class/instance substring, pct 1..100) */
+static void parse_opacity(const char *val, int lineno, const char *path) {
+    char *s = xstrdup(val);
+    if (!s) return;
+    char *p = strrchr(s, ':');
+    char *end = NULL;
+    long pct = p ? strtol(trim(p + 1), &end, 10) : 0;
+    if (p) *p = 0;
+    char *cls = trim(s);
+    if (!p || !*cls || !end || *end || pct < 1 || pct > 100) {
+        fprintf(stderr, "daniwm: %s:%d: bad opacity '%s' (want class:1..100)\n", path, lineno, val);
+        free(s); return;
+    }
+    if (noprules == capoprules) {
+        unsigned nc = capoprules ? capoprules * 2 : 8;
+        OpacityRule *nr = realloc(oprules, nc * sizeof(*nr));
+        if (!nr) { free(s); return; }
+        oprules = nr; capoprules = nc;
+    }
+    oprules[noprules].cls = xstrdup(cls);
+    oprules[noprules].pct = (int)pct;
+    if (oprules[noprules].cls) noprules++;
+    free(s);
+}
 static void parse_bind(const char *val, int lineno, const char *path) {
     const char *sep = strrchr(val, ':');
     if (!sep || !sep[1] || sep == val) {
@@ -749,13 +779,14 @@ void load_config(const char *path) {
         char *k = trim(s), *v = trim(eq + 1);
         for (char *p = k; *p; p++) *p = (char)tolower((unsigned char)*p);
         strip_comment(v);
-        if (strcmp(k, "bind") && strcmp(k, "bind+") && strcmp(k, "rule")) parse_scalar(k, v);
+        if (strcmp(k, "bind") && strcmp(k, "bind+") && strcmp(k, "rule") && strcmp(k, "opacity"))
+            parse_scalar(k, v);
         free(dup);
     }
     /* pass 2: rules/binds; first occurrence replaces defaults.
      * `bind+` appends to defaults (deferred past the rebuild below so a
      * changed `mod` applies to defaults first, then extras). */
-    int saw_rule = 0, saw_bind = 0;
+    int saw_rule = 0, saw_bind = 0, saw_opacity = 0;
     char **plusbinds = NULL;
     int *pluslines = NULL;
     unsigned nplus = 0, capplus = 0;
@@ -777,6 +808,9 @@ void load_config(const char *path) {
                 nrules = 0; saw_rule = 1;
             }
             parse_rule(v, (int)(i + 1), path);
+        } else if (!strcmp(k, "opacity")) {
+            if (!saw_opacity) { clear_oprules(); saw_opacity = 1; }
+            parse_opacity(v, (int)(i + 1), path);
         } else if (!strcmp(k, "bind")) {
             if (!saw_bind) { keys_reset(); saw_bind = 1; }
             parse_bind(v, (int)(i + 1), path);
@@ -914,6 +948,9 @@ void k_reload(int unused) {
     bar_style();
     grabkeys();
     for (Client *c = clients; c; c = c->next) grabbuttons(c);
+    trap_errors(dpy);
+    for (Client *c = clients; c; c = c->next) apply_opacity(c);
+    untrap_errors(dpy);
     update_struts();
     arrange();
     if (sel) focus(sel);

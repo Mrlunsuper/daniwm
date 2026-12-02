@@ -136,6 +136,8 @@ rule = brave-browser:*:tile:3
 rule = thunar:*:float:*
 rule = helium:*:tile:3
 rule = helium:Sign in:float:*
+# opacity = class:pct (class/instance substring, 1..100); needs compositor = 1
+#opacity = Alacritty:85
 rule = WCVF:*:tile:2
 rule = WCVP:*:tile:2
 rule = WCVE:*:tile:2

@@ -468,6 +468,7 @@ bind = mod+3:ws3
 ```
 
 `rule = class:title:float:ws[:layout]` (`*` = any, float = `float`|`tile`, ws 1-based, ≤ `workspaces`; optional layout = `tile`|`monocle`).
+`opacity = class:pct` sets `_NET_WM_WINDOW_OPACITY` (1..100) on windows whose class or instance contains `class`. The last match wins. Reload applies it to open windows. It needs `compositor = 1`.
 `bind = mod+key:action` (modifiers `mod/super/alt/ctrl/shift` + X keysym;
 actions: `focus_next/prev`, `zoom`, `ws_toggle`, `kill`, `tile/monocle/toggle`, `spawn_term/menu`,
 `mfact_dec/inc` (0.025 steps), `nmaster_dec/inc`, `gap/gap_dec/gap_inc`, `bar`,

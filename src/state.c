@@ -3,6 +3,8 @@
 
 Rule *rules = NULL;
 unsigned nrules = 0, caprules = 0;
+OpacityRule *oprules = NULL;
+unsigned noprules = 0, capoprules = 0;
 char **termcmd = NULL;
 char **menucmd = NULL;
 char **scratchcmd = NULL;
