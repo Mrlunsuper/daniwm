@@ -54,6 +54,7 @@ static unsigned long mix(unsigned long a, unsigned long b, unsigned pct) {
 Visual *bar_vis;
 Colormap bar_cmap;
 int bar_depth, bar_argb;
+static int bar_has32; /* server has a 32-bit TrueColor visual */
 /* Pick the bar visual once, before the bar window exists:
  * 32-bit ARGB when bar_alpha < 100 and the server has one. */
 void bar_visual_init(void) {
@@ -62,7 +63,8 @@ void bar_visual_init(void) {
     bar_cmap = DefaultColormap(dpy, screen);
     bar_depth = DefaultDepth(dpy, screen);
     bar_argb = 0;
-    if (BAR_ALPHA >= 100 || !XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) return;
+    bar_has32 = XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi);
+    if (BAR_ALPHA >= 100 || !bar_has32) return;
     bar_vis = vi.visual;
     bar_depth = 32;
     bar_cmap = XCreateColormap(dpy, root, vi.visual, AllocNone);
@@ -1076,7 +1078,9 @@ void bar_style(void) {
         XChangeProperty(dpy, bar, blur, XA_CARDINAL, 32, PropModeReplace, NULL, 0);
     else
         XDeleteProperty(dpy, bar, blur);
-    if ((BAR_ALPHA < 100) != bar_argb)
+    if (BAR_ALPHA < 100 && !bar_has32)
+        fprintf(stderr, "daniwm: no 32-bit visual, bar_alpha ignored\n");
+    else if ((BAR_ALPHA < 100) != bar_argb)
         fprintf(stderr, "daniwm: restart daniwm to switch the bar between opaque and bar_alpha < 100\n");
     drawbar();
 }
