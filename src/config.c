@@ -275,6 +275,8 @@ void config_defaults(void) {
     for (int i = 0; i < 5; i++) h_ico[i] = 0;
     C_URGENT = 0xeb6f92; C_SEP = 0; h_urgent = h_sep = 0; BAR_WS_STYLE = 2;
     BAR_TASK_STYLE = -1; BAR_RADIUS = -1; WALLPAPER_COLORS = 0;
+    BAR_BORDER = BAR_EDGE_BOTTOM; BAR_BORDER_W = 1; C_BAR_BORDER = 0; h_bar_border = 0;
+    BAR_ALPHA = 100; BAR_BLUR = 0;
     free(WALLPAPER_KEEP); WALLPAPER_KEEP = NULL;
     BAR_H = 24; WS_W = 46; BAR_WS_PAD = 12; ui_scale = 1.0f;
     BAR_GAP = 3;
@@ -403,6 +405,37 @@ static void parse_scalar(char *key, char *val) {
         v = strtol(val, &end, 10);
         if (*val && end != val && !*end && !errno && v >= -1 && v <= 32) BAR_RADIUS = (int)v;
         else fprintf(stderr, "daniwm: bad bar_radius '%s' (want -1..32, -1=capsule)\n", val);
+    } else if (!strcmp(key, "bar_border")) {
+        int mask = 0, ok = 1;
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s", val);
+        for (char *t = strtok(buf, ", \t"); t; t = strtok(NULL, ", \t")) {
+            if (!strcasecmp(t, "top")) mask |= BAR_EDGE_TOP;
+            else if (!strcasecmp(t, "bottom")) mask |= BAR_EDGE_BOTTOM;
+            else if (!strcasecmp(t, "left")) mask |= BAR_EDGE_LEFT;
+            else if (!strcasecmp(t, "right")) mask |= BAR_EDGE_RIGHT;
+            else if (!strcasecmp(t, "all")) mask |= 15;
+            else if (strcasecmp(t, "none")) ok = 0;
+        }
+        if (ok) BAR_BORDER = mask;
+        else fprintf(stderr, "daniwm: bad bar_border '%s' (want top,bottom,left,right | all | none)\n", val);
+    } else if (!strcmp(key, "bar_border_w")) {
+        char *end;
+        errno = 0;
+        v = strtol(val, &end, 10);
+        if (*val && end != val && !*end && !errno && v >= 0 && v <= 8) BAR_BORDER_W = (int)v;
+        else fprintf(stderr, "daniwm: bad bar_border_w '%s' (want 0..8)\n", val);
+    } else if (!strcmp(key, "bar_border_color")) {
+        if (parse_hex(val, &h)) { C_BAR_BORDER = h; h_bar_border = 1; }
+    } else if (!strcmp(key, "bar_alpha")) {
+        char *end;
+        errno = 0;
+        v = strtol(val, &end, 10);
+        if (*val && end != val && !*end && !errno && v >= 0 && v <= 100) BAR_ALPHA = (int)v;
+        else fprintf(stderr, "daniwm: bad bar_alpha '%s' (want 0..100)\n", val);
+    } else if (!strcmp(key, "bar_blur")) {
+        if (parse_bool(val, &b)) BAR_BLUR = b;
+        else fprintf(stderr, "daniwm: bad bar_blur '%s' (want on|off)\n", val);
     } else if (!strcmp(key, "bar_task_pad") || !strcmp(key, "task_pad")) {
         v = strtol(val, NULL, 10);
         if (v >= 0 && v <= 32) BAR_TASK_PAD = (int)v;
@@ -931,7 +964,8 @@ void load_config(const char *path) {
             strcmp(k, "bar_show_layout") && strcmp(k, "bar_layout_on") && strcmp(k, "show_layout") &&
             strcmp(k, "bar_show_tasks") && strcmp(k, "show_tasks") &&
             strcmp(k, "bar_task_w") && strcmp(k, "task_w") &&
-            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") && strcmp(k, "wallpaper_colors") && strcmp(k, "wallpaper_keep") &&
+            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") && strcmp(k, "bar_border") && strcmp(k, "bar_border_w") &&
+            strcmp(k, "bar_border_color") && strcmp(k, "bar_alpha") && strcmp(k, "bar_blur") && strcmp(k, "wallpaper_colors") && strcmp(k, "wallpaper_keep") &&
             strcmp(k, "bar_ws_task_gap") && strcmp(k, "ws_task_gap") &&
             strcmp(k, "bar_task_gap") &&
             strcmp(k, "bar_h") && strcmp(k, "bar_gap") && strcmp(k, "ico_cpu") &&

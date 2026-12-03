@@ -1,7 +1,9 @@
 #include "bar.h"
 #include "overview.h"
 
+#include <X11/Xatom.h>
 #include <X11/Xft/Xft.h>
+#include <X11/Xutil.h>
 
 #include <ctype.h>
 #include <stdio.h>
@@ -49,6 +51,35 @@ static unsigned long mix(unsigned long a, unsigned long b, unsigned pct) {
         rgb |= ((((a >> bit) & 255) * (100 - pct) + ((b >> bit) & 255) * pct) / 100) << bit;
     return rgb;
 }
+Visual *bar_vis;
+Colormap bar_cmap;
+int bar_depth, bar_argb;
+/* Pick the bar visual once, before the bar window exists:
+ * 32-bit ARGB when bar_alpha < 100 and the server has one. */
+void bar_visual_init(void) {
+    XVisualInfo vi;
+    bar_vis = DefaultVisual(dpy, screen);
+    bar_cmap = DefaultColormap(dpy, screen);
+    bar_depth = DefaultDepth(dpy, screen);
+    bar_argb = 0;
+    if (BAR_ALPHA >= 100 || !XMatchVisualInfo(dpy, screen, 32, TrueColor, &vi)) return;
+    bar_vis = vi.visual;
+    bar_depth = 32;
+    bar_cmap = XCreateColormap(dpy, root, vi.visual, AllocNone);
+    bar_argb = 1;
+}
+/* GC pixel for 0xRRGGBB: fully opaque on the ARGB bar. */
+static unsigned long bpx(unsigned long rgb) {
+    return bar_argb ? (rgb & 0xffffff) | 0xff000000UL : rgb;
+}
+/* Bar background pixel: premultiplied by bar_alpha on the ARGB bar. */
+unsigned long bar_bg_pixel(void) {
+    if (!bar_argb) return BAR_BG;
+    unsigned long a = (unsigned long)BAR_ALPHA * 255 / 100, p = a << 24;
+    for (int bit = 0; bit <= 16; bit += 8)
+        p |= (((BAR_BG >> bit) & 255) * a / 255) << bit;
+    return p;
+}
 /* Rounded shapes: antialiased circle masks, one per radius, built once per
  * bar_style(). A triangle fan on every draw costs 3-8 ms on the server. */
 #define BAR_NMASKS 4
@@ -91,7 +122,7 @@ static void bar_round(int x, int y, int w, int h, unsigned long rgb) {
     int r = BAR_RADIUS < 0 ? h / 2 : S(BAR_RADIUS);
     if (r > h / 2) r = h / 2;
     if (r > w / 2) r = w / 2;
-    XSetForeground(dpy, bargc, rgb);
+    XSetForeground(dpy, bargc, bpx(rgb));
     XFillRectangle(dpy, barpm, bargc, x + r, y, (unsigned)(w - 2 * r), (unsigned)h);
     XFillRectangle(dpy, barpm, bargc, x, y + r, (unsigned)w, (unsigned)(h - 2 * r));
     if (r < 1) return;
@@ -122,7 +153,7 @@ static void xft_alloc(unsigned long hex, XftColor *c) {
         (unsigned short)((hex & 0xff) * 257),
         0xffff
     };
-    if (!XftColorAllocValue(dpy, DefaultVisual(dpy, screen), DefaultColormap(dpy, screen), &rc, c)) {
+    if (!XftColorAllocValue(dpy, bar_vis, bar_cmap, &rc, c)) {
         c->pixel = WhitePixel(dpy, screen);
         c->color = rc;
     }
@@ -423,15 +454,14 @@ void drawbar(void) {
     int bar_h = S(BAR_H);
     if (bar_h < 8) bar_h = 8;
     if (!barpm)
-        barpm = XCreatePixmap(dpy, root, (unsigned)barw, (unsigned)bar_h, (unsigned)DefaultDepth(dpy, screen));
+        barpm = XCreatePixmap(dpy, root, (unsigned)barw, (unsigned)bar_h, (unsigned)bar_depth);
     if (!barpm) return;
     if (!barxd) {
-        barxd = XftDrawCreate(dpy, barpm,
-            DefaultVisual(dpy, screen), DefaultColormap(dpy, screen));
+        barxd = XftDrawCreate(dpy, barpm, bar_vis, bar_cmap);
         if (!barxd) return;
     }
     if (!barpic) {
-        XRenderPictFormat *pf = XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen));
+        XRenderPictFormat *pf = XRenderFindVisualFormat(dpy, bar_vis);
         if (pf) barpic = XRenderCreatePicture(dpy, barpm, pf, 0, NULL);
     }
     if (!bargc) return;
@@ -460,7 +490,7 @@ void drawbar(void) {
     vol_hit_x0 = vol_hit_x1 = -1;
 
     /* clear background of pixmap */
-    XSetForeground(dpy, bargc, BAR_BG);
+    XSetForeground(dpy, bargc, bar_bg_pixel());
     XFillRectangle(dpy, barpm, bargc, 0, 0, (unsigned)barw, (unsigned)bar_h);
 
     int n = count_tiled();
@@ -488,17 +518,17 @@ void drawbar(void) {
             int tx = x + (w - tw) / 2;
             if (tx < x) tx = x;
             if (i == curws) {
-                XSetForeground(dpy, bargc, c_ws_act);
+                XSetForeground(dpy, bargc, bpx(c_ws_act));
                 XFillRectangle(dpy, barpm, bargc, x, 0, (unsigned)w, (unsigned)bar_h);
-                XSetForeground(dpy, bargc, c_ws_acttx);
+                XSetForeground(dpy, bargc, bpx(c_ws_acttx));
                 bar_text(&barcol.ws_acttx, tx, baseline, label);
             } else {
                 int urg = ws_has_urgent(i);
                 if (urg) {
-                    XSetForeground(dpy, bargc, c_ws_act);
+                    XSetForeground(dpy, bargc, bpx(c_ws_act));
                     bar_text(&barcol.urgent, tx, baseline, label);
                 } else {
-                    XSetForeground(dpy, bargc, ws_occupied(i) ? c_ws_occ : c_ws_emp);
+                    XSetForeground(dpy, bargc, bpx(ws_occupied(i) ? c_ws_occ : c_ws_emp));
                     bar_text(ws_occupied(i) ? &barcol.ws_occ : &barcol.ws_emp, tx, baseline, label);
                 }
             }
@@ -512,7 +542,7 @@ void drawbar(void) {
         int wpad = S(6);
         int dot = bar_h >= 36 ? 4 : 3;
         if (iw > wpad * 2) {
-            XSetForeground(dpy, bargc, c_ws_act);
+            XSetForeground(dpy, bargc, bpx(c_ws_act));
             XFillRectangle(dpy, barpm, bargc, ix + wpad, bar_h - uh - 1,
                 (unsigned)(iw - wpad * 2), (unsigned)uh);
         }
@@ -526,22 +556,22 @@ void drawbar(void) {
             if (tx < x) tx = x;
             if (iw > 0 ? (imid >= x && imid < x + w) : i == curws) {
                 XftColor *actx = h_ws_act_tx ? &barcol.ws_acttx : &barcol.ws_occ;
-                XSetForeground(dpy, bargc, c_ws_act);
+                XSetForeground(dpy, bargc, bpx(c_ws_act));
                 bar_text(actx, tx, baseline, label);
             } else if (ws_has_urgent(i)) {
-                XSetForeground(dpy, bargc, h_urgent ? C_URGENT : 0xeb6f92);
+                XSetForeground(dpy, bargc, bpx(h_urgent ? C_URGENT : 0xeb6f92));
                 bar_text(&barcol.urgent, tx, baseline, label);
             } else if (ws_occupied(i)) {
-                XSetForeground(dpy, bargc, c_ws_occ);
+                XSetForeground(dpy, bargc, bpx(c_ws_occ));
                 bar_text(&barcol.ws_occ, tx, baseline, label);
                 if (!ws_name(i)) {
-                    XSetForeground(dpy, bargc, c_ws_occ);
+                    XSetForeground(dpy, bargc, bpx(c_ws_occ));
                     XFillRectangle(dpy, barpm, bargc,
                         x + (w - dot) / 2, bar_h - dot - 3,
                         (unsigned)dot, (unsigned)dot);
                 }
             } else {
-                XSetForeground(dpy, bargc, c_ws_emp);
+                XSetForeground(dpy, bargc, bpx(c_ws_emp));
                 bar_text(&barcol.ws_emp, tx, baseline, label);
             }
             x += w;
@@ -566,19 +596,19 @@ void drawbar(void) {
             if (iw > 0 ? (imid >= x && imid < x + w) : i == curws) {
                 bar_text(&barcol.acc, tx, baseline, label);
             } else if (ws_has_urgent(i)) {
-                XSetForeground(dpy, bargc, h_urgent ? C_URGENT : 0xeb6f92);
+                XSetForeground(dpy, bargc, bpx(h_urgent ? C_URGENT : 0xeb6f92));
                 bar_text(&barcol.urgent, tx, baseline, label);
             } else if (ws_occupied(i)) {
-                XSetForeground(dpy, bargc, c_ws_occ);
+                XSetForeground(dpy, bargc, bpx(c_ws_occ));
                 bar_text(&barcol.ws_occ, tx, baseline, label);
                 if (!ws_name(i)) {
-                    XSetForeground(dpy, bargc, c_ws_occ);
+                    XSetForeground(dpy, bargc, bpx(c_ws_occ));
                     XFillRectangle(dpy, barpm, bargc,
                         x + (w - dot) / 2, bar_h - dot - 3,
                         (unsigned)dot, (unsigned)dot);
                 }
             } else {
-                XSetForeground(dpy, bargc, c_ws_emp);
+                XSetForeground(dpy, bargc, bpx(c_ws_emp));
                 bar_text(&barcol.ws_emp, tx, baseline, label);
             }
             x += w;
@@ -601,7 +631,7 @@ void drawbar(void) {
             lay_icon = LAYOUT == L_TILE
                 ? pick_icon(ICO_TILE, "T")
                 : pick_icon(ICO_MON, "M");
-            XSetForeground(dpy, bargc, c_mode);
+            XSetForeground(dpy, bargc, bpx(c_mode));
             bar_text(&barcol.ws_act, mx, baseline, lay_icon);
             int nx = mx + bar_textw(lay_icon) + bar_textw(" ");
             bar_text(&barcol.mode, nx, baseline, modetxt);
@@ -769,7 +799,7 @@ void drawbar(void) {
                     char chip[16];
                     snprintf(chip, sizeof(chip), "+%d", overflow);
                     int cw = bar_textw(chip);
-                    XSetForeground(dpy, bargc, c_ws_emp);
+                    XSetForeground(dpy, bargc, bpx(c_ws_emp));
                     bar_text(&barcol.ws_emp, bx + (bw - cw) / 2, baseline, chip);
                     continue; /* chip is display-only: no hitbox */
                 }
@@ -786,16 +816,16 @@ void drawbar(void) {
                         bar_round(bx + 1, (bar_h - ph) / 2, bw - 2, ph,
                             h_task_act ? C_TASK_ACT : mix(BAR_BG, BAR_FG, 12));
                     } else if (tstyle == 1) { /* block */
-                        if (h_task_act) XSetForeground(dpy, bargc, barcol.task_act.pixel);
-                        else XSetForeground(dpy, bargc, c_ws_act);
+                        if (h_task_act) XSetForeground(dpy, bargc, bpx(barcol.task_act.pixel));
+                        else XSetForeground(dpy, bargc, bpx(c_ws_act));
                         XFillRectangle(dpy, barpm, bargc, bx, 0,
                             (unsigned)bw, (unsigned)bar_h);
                     } else if (tstyle == 0) { /* underline */
                         int uh = S(2);
                         if (bar_h >= 36) uh = S(3) < 3 ? 3 : S(3);
                         if (uh < 2) uh = 2;
-                        if (h_task_act) XSetForeground(dpy, bargc, barcol.task_act.pixel);
-                        else XSetForeground(dpy, bargc, c_ws_act);
+                        if (h_task_act) XSetForeground(dpy, bargc, bpx(barcol.task_act.pixel));
+                        else XSetForeground(dpy, bargc, bpx(c_ws_act));
                         if (bw > S(6) * 2)
                             XFillRectangle(dpy, barpm, bargc, bx + S(6), bar_h - uh - 1,
                                 (unsigned)(bw - S(6) * 2), (unsigned)uh);
@@ -806,8 +836,8 @@ void drawbar(void) {
                     int maxw = bw - tpad * 2;
                     XftColor *tc = is_sel ? task_acttx
                                  : c->urgent ? &barcol.urgent : task_text;
-                    XSetForeground(dpy, bargc, is_sel ? c_ws_act
-                                 : c->urgent ? (h_urgent ? C_URGENT : 0xeb6f92) : c_title);
+                    XSetForeground(dpy, bargc, bpx(is_sel ? c_ws_act
+                                 : c->urgent ? (h_urgent ? C_URGENT : 0xeb6f92) : c_title));
                     if (bar_textw(t) <= maxw) {
                         bar_text(tc, bx + tpad, baseline, t);
                     } else {
@@ -839,7 +869,7 @@ void drawbar(void) {
             int tx = mode_end + S(BAR_WS_TASK_GAP);
             int avail = (barw - right_w - trayw - pad_r) - tx - S(8);
             if (avail > 0) {
-                XSetForeground(dpy, bargc, c_title);
+                XSetForeground(dpy, bargc, bpx(c_title));
                 if (bar_textw(t) <= avail) {
                     bar_text(&barcol.title, tx, baseline, t);
                 } else {
@@ -902,11 +932,20 @@ void drawbar(void) {
 
     tray_layout_icons();
 
-    /* bottom border: 1px, sits right below the active underline */
-    XSetForeground(dpy, bargc, c_sep);
-    int y0 = bar_h - 1;
-    if (y0 < 0) y0 = 0;
-    XFillRectangle(dpy, barpm, bargc, 0, y0, (unsigned)barw, 1);
+    /* border on the bar_border edges, drawn over the content */
+    int bw = BAR_BORDER_W;
+    if (bw > bar_h) bw = bar_h;
+    if (bw > 0 && BAR_BORDER) {
+        XSetForeground(dpy, bargc, bpx(h_bar_border ? C_BAR_BORDER : c_sep));
+        if (BAR_BORDER & BAR_EDGE_TOP)
+            XFillRectangle(dpy, barpm, bargc, 0, 0, (unsigned)barw, (unsigned)bw);
+        if (BAR_BORDER & BAR_EDGE_BOTTOM)
+            XFillRectangle(dpy, barpm, bargc, 0, bar_h - bw, (unsigned)barw, (unsigned)bw);
+        if (BAR_BORDER & BAR_EDGE_LEFT)
+            XFillRectangle(dpy, barpm, bargc, 0, 0, (unsigned)bw, (unsigned)bar_h);
+        if (BAR_BORDER & BAR_EDGE_RIGHT)
+            XFillRectangle(dpy, barpm, bargc, barw - bw, 0, (unsigned)bw, (unsigned)bar_h);
+    }
 
     /* copy double-buffer to bar */
     XCopyArea(dpy, barpm, bar, bargc, 0, 0, (unsigned)barw, (unsigned)bar_h, 0, 0);
@@ -941,8 +980,8 @@ void bar_style(void) {
     overview_hide(0);
     static const char *fallbacks[] = { NULL, "monospace:size=10", "monospace", "fixed", NULL };
     if (!bar) return;  /* nothing to (re)style without a bar window */
-    Visual *vis = DefaultVisual(dpy, screen);
-    Colormap cmap = DefaultColormap(dpy, screen);
+    Visual *vis = bar_vis;
+    Colormap cmap = bar_cmap;
     if (barxd) { XftDrawDestroy(barxd); barxd = NULL; }
     if (barpic) { XRenderFreePicture(dpy, barpic); barpic = None; }
     for (int k = 0; k < BAR_NMASKS && bmasks[k].r; k++) {
@@ -975,11 +1014,11 @@ void bar_style(void) {
         barcol_ok = 0;
     }
     if (bargc) { XFreeGC(dpy, bargc); bargc = NULL; }
-    XSetWindowBackground(dpy, bar, BAR_BG);
+    XSetWindowBackground(dpy, bar, bar_bg_pixel());
     bargc = XCreateGC(dpy, bar, 0, NULL);
     if (!bargc) return;
-    XSetForeground(dpy, bargc, BAR_FG);
-    XSetBackground(dpy, bargc, BAR_BG);
+    XSetForeground(dpy, bargc, bpx(BAR_FG));
+    XSetBackground(dpy, bargc, bpx(BAR_BG));
     fallbacks[0] = font_name ? font_name : "monospace:size=10";
     char fscaled[256];
     if (ui_scale != 1.0f) {
@@ -1031,5 +1070,13 @@ void bar_style(void) {
     xft_alloc(BAR_ACC, &barcol.acc);
     for (int i = 0; i < 5; i++) xft_alloc(h_ico[i] ? C_ICO[i] : BAR_ACC, &barcol.ico[i]);
     barcol_ok = 1;
+    /* empty region = blur behind the whole bar (dani-comp) */
+    Atom blur = XInternAtom(dpy, "_KDE_NET_WM_BLUR_BEHIND_REGION", False);
+    if (BAR_BLUR && bar_argb)
+        XChangeProperty(dpy, bar, blur, XA_CARDINAL, 32, PropModeReplace, NULL, 0);
+    else
+        XDeleteProperty(dpy, bar, blur);
+    if ((BAR_ALPHA < 100) != bar_argb)
+        fprintf(stderr, "daniwm: restart daniwm to switch the bar between opaque and bar_alpha < 100\n");
     drawbar();
 }

@@ -233,6 +233,8 @@ void tray_add(Window icon) {
     if (read_xembed_mapped(icon, &mapped)) t->mapped = mapped;
 
     int sz = tray_icon_size();
+    /* ParentRelative background + other parent depth = BadMatch (ARGB bar) */
+    if (bar_argb && a.depth != bar_depth) XSetWindowBackground(dpy, icon, BAR_BG);
     XReparentWindow(dpy, icon, bar, 0, 0);
     XMoveResizeWindow(dpy, icon, 0, 0, (unsigned)sz, (unsigned)sz);
     send_embedded_notify(icon);

@@ -347,12 +347,13 @@ int main(int argc, char **argv) {
 
     /* bar (mon 0) */
     {
+        bar_visual_init();
         XSetWindowAttributes wa = { .override_redirect = True,
-            .background_pixel = BAR_BG,
+            .background_pixel = bar_bg_pixel(), .border_pixel = 0, .colormap = bar_cmap,
             .event_mask = ExposureMask | ButtonPressMask | SubstructureNotifyMask };
         bar = XCreateWindow(dpy, root, mons[0].x, mons[0].y, (unsigned)barw, (unsigned)S(BAR_H), 0,
-            CopyFromParent, InputOutput, CopyFromParent,
-            CWOverrideRedirect | CWBackPixel | CWEventMask, &wa);
+            bar_depth, InputOutput, bar_vis,
+            CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWColormap | CWEventMask, &wa);
         XSelectInput(dpy, bar, ExposureMask | ButtonPressMask | SubstructureNotifyMask);
         if (bar_on) XMapWindow(dpy, bar);
         bar_style();

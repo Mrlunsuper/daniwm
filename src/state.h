@@ -97,6 +97,13 @@ extern int h_ico[5];
 extern int BAR_WS_STYLE; /* 0=underline 1=block 2=pill (default) */
 extern int BAR_TASK_STYLE; /* -1=follow ws 0=underline 1=block 2=pill 3=none */
 extern int BAR_RADIUS; /* chip corner radius px; -1 = capsule (h/2) */
+enum { BAR_EDGE_TOP = 1, BAR_EDGE_BOTTOM = 2, BAR_EDGE_LEFT = 4, BAR_EDGE_RIGHT = 8 };
+extern int BAR_BORDER;   /* BAR_EDGE_* mask */
+extern int BAR_BORDER_W; /* px before scale, 0 = none */
+extern unsigned long C_BAR_BORDER; /* used when h_bar_border, else bar_sep */
+extern int h_bar_border;
+extern int BAR_ALPHA; /* bar background opacity 0..100 */
+extern int BAR_BLUR;  /* 1 = ask the compositor to blur behind the bar */
 extern int WALLPAPER_COLORS; /* 1 = bar/border colors from the wallpaper */
 extern char *WALLPAPER_KEEP; /* color keys that keep the config value */
 extern char *BAR_MODULES;  /* order+visibility: e.g. "cpu mem bat vol clock" */
