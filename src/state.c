@@ -27,6 +27,7 @@ unsigned long C_ICO[5]; /* status icon colors: cpu mem bat vol clock */
 int h_ico[5];
 int BAR_WS_STYLE = 2;
 int BAR_TASK_STYLE = -1; /* follow BAR_WS_STYLE */
+int BAR_RADIUS = -1; /* capsule */
 char *BAR_MODULES = NULL;
 char *CLOCK_FMT = NULL;
 char *BAR_SEP_STR = NULL;

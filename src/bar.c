@@ -84,10 +84,12 @@ static Picture bar_mask(int r) {
     bmasks[k].r = r; bmasks[k].pix = pix; bmasks[k].pic = pic;
     return pic;
 }
-/* Capsule (radius = h/2) filled with 0xRRGGBB on the bar pixmap. */
+/* Rounded rect filled with 0xRRGGBB on the bar pixmap.
+ * Radius = BAR_RADIUS px, or h/2 (capsule) when BAR_RADIUS < 0. */
 static void bar_round(int x, int y, int w, int h, unsigned long rgb) {
     if (w <= 0 || h <= 0) return;
-    int r = h / 2;
+    int r = BAR_RADIUS < 0 ? h / 2 : S(BAR_RADIUS);
+    if (r > h / 2) r = h / 2;
     if (r > w / 2) r = w / 2;
     XSetForeground(dpy, bargc, rgb);
     XFillRectangle(dpy, barpm, bargc, x + r, y, (unsigned)(w - 2 * r), (unsigned)h);

@@ -459,6 +459,7 @@ fit before any task is hidden),
 `bar_ws_task_gap` (0–64, default 12 — dead px between the ws/layout block and
 the tasklist;
 clicks there are no-ops, so a wider value stops ws/task mis-clicks),
+`bar_radius` (-1..32, default -1 = capsule h/2; `0` = square, e.g. `4` = slightly rounded chips),
 `bar_task_style` (`follow` default = theo `bar_ws_style` | `pill` | `underline` | `block` | `none` = chỉ màu chữ),
 `bar_task_active` (nền task đang focus — pill/block/underline; bỏ trống = theo ws active / pill mờ),
 `bar_task_active_text` (chữ task đang focus), `bar_task_text` (alias `bar_task_normal` — chữ task thường; urgent vẫn dùng `bar_urgent`),

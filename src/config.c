@@ -273,7 +273,7 @@ void config_defaults(void) {
     h_task_act = h_task_act_tx = h_task_text = 0;
     for (int i = 0; i < 5; i++) h_ico[i] = 0;
     C_URGENT = 0xeb6f92; C_SEP = 0; h_urgent = h_sep = 0; BAR_WS_STYLE = 2;
-    BAR_TASK_STYLE = -1;
+    BAR_TASK_STYLE = -1; BAR_RADIUS = -1;
     BAR_H = 24; WS_W = 46; BAR_WS_PAD = 12; ui_scale = 1.0f;
     BAR_GAP = 3;
     BAR_PAD_L = 10; BAR_PAD_R = 12;
@@ -395,6 +395,12 @@ static void parse_scalar(char *key, char *val) {
         v = strtol(val, NULL, 10);
         if (v >= 0 && v <= 512) BAR_TASK_W = (int)v;
         else fprintf(stderr, "daniwm: bad bar_task_w '%s' (want 0..512, 0=auto)\n", val);
+    } else if (!strcmp(key, "bar_radius")) {
+        char *end;
+        errno = 0;
+        v = strtol(val, &end, 10);
+        if (*val && end != val && !*end && !errno && v >= -1 && v <= 32) BAR_RADIUS = (int)v;
+        else fprintf(stderr, "daniwm: bad bar_radius '%s' (want -1..32, -1=capsule)\n", val);
     } else if (!strcmp(key, "bar_task_pad") || !strcmp(key, "task_pad")) {
         v = strtol(val, NULL, 10);
         if (v >= 0 && v <= 32) BAR_TASK_PAD = (int)v;
@@ -911,7 +917,7 @@ void load_config(const char *path) {
             strcmp(k, "bar_show_layout") && strcmp(k, "bar_layout_on") && strcmp(k, "show_layout") &&
             strcmp(k, "bar_show_tasks") && strcmp(k, "show_tasks") &&
             strcmp(k, "bar_task_w") && strcmp(k, "task_w") &&
-            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") &&
+            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") &&
             strcmp(k, "bar_ws_task_gap") && strcmp(k, "ws_task_gap") &&
             strcmp(k, "bar_task_gap") &&
             strcmp(k, "bar_h") && strcmp(k, "bar_gap") && strcmp(k, "ico_cpu") &&
