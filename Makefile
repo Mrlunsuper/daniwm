@@ -201,6 +201,10 @@ install-user:
 	else echo "keep existing $$confdir/config"; fi; \
 	if [ ! -e "$$confdir/autostart.sh" ]; then install -m755 autostart.sh "$$confdir/autostart.sh"; echo "installed $$confdir/autostart.sh"; \
 	else echo "keep existing $$confdir/autostart.sh"; fi; \
+	for s in set-wallpaper.sh power-profile.sh; do \
+	  if [ ! -e "$$confdir/$$s" ]; then install -m755 "$$s" "$$confdir/$$s"; echo "installed $$confdir/$$s"; \
+	  else echo "keep existing $$confdir/$$s"; fi; \
+	done; \
 	if [ ! -e "$$confdir/run.config" ]; then install -m644 run.config "$$confdir/run.config"; echo "installed $$confdir/run.config"; \
 	else echo "keep existing $$confdir/run.config"; fi; \
 	if [ ! -e "$$confdir/ai.system" ]; then install -m644 ai.system.example "$$confdir/ai.system"; echo "installed $$confdir/ai.system"; \

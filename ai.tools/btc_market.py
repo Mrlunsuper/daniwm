@@ -15,6 +15,8 @@ BASE = "https://fapi.binance.com"
 SECTIONS = ("ticker", "klines", "funding", "open_interest", "long_short")
 INTERVALS = {"1m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "1w"}
 TIMEOUT = 10
+# long/short ratio has no 1m, 8h or 1w period
+LS_PERIOD = {"1m": "5m", "8h": "12h", "1w": "1d"}
 
 
 def get(path, params):
@@ -118,7 +120,7 @@ def main():
                                            "time": raw.get("time")}
             elif section == "long_short":
                 raw = get("/futures/data/globalLongShortAccountRatio",
-                          {"symbol": symbol, "period": interval if interval != "1w" else "1d",
+                          {"symbol": symbol, "period": LS_PERIOD.get(interval, interval),
                            "limit": min(limit, 30)})
                 rows = raw if isinstance(raw, list) else []
                 result["long_short"] = {

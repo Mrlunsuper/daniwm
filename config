@@ -26,7 +26,7 @@ bind+ = mod+Shift+p:exec dani-run --power
 # ~/.config/daniwm/ai.system, API key qua DANI_AI_API_KEY.
 bind+ = mod+Shift+a:exec alacritty -e dani-ai chat
 # Start DDEV (wcvdev)
-bind+ = mod+Shift+d:exec alacritty -e bash -c 'cd /home/dani/Projects/wcvdev && ddev start; read -rp "Enter to close..."'
+bind+ = mod+Shift+d:exec alacritty -e bash -c 'cd $HOME/Projects/wcvdev && ddev start; read -rp "Enter to close..."'
 # mod+d (menu) đã có ở list bên dưới, không cần thêm.
 
 # ---------- general ----------

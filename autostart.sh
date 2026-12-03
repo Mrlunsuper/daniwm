@@ -6,7 +6,7 @@ xrdb -merge "$HOME/.Xresources" 2>/dev/null
 # amdgpu: TearFree mặc định "auto" = tắt trên eDP -> bật để hết xé hình.
 xrandr --output eDP --set TearFree on >/dev/null 2>&1
 
-# HiDPI 4K 27" ~1.5x (khớp Xft.dpi=144). Đừng để GDK_DPI_SCALE=1.
+# HiDPI 4K 27": không scale UI GTK/Qt, chỉ tăng font DPI cho Qt.
 export GDK_SCALE=1
 export GDK_DPI_SCALE=1
 export QT_AUTO_SCREEN_SCALE_FACTOR=1

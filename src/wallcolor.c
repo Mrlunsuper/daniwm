@@ -187,32 +187,36 @@ int wallcolor_apply(void) {
 
     WallPalette p;
     wallcolor_palette(px, n, &p);
-    const struct { const char *key; unsigned long *var; int *set; unsigned long val; } map[] = {
-        { "bar_bg", &BAR_BG, NULL, p.bg },
-        { "bar_fg", &BAR_FG, NULL, p.fg },
-        { "bar_acc", &BAR_ACC, NULL, p.acc },
-        { "bar_dim", &BAR_DIM, NULL, p.dim },
-        { "border_focus", &BORDER_FOCUS, NULL, p.acc },
-        { "border_normal", &BORDER_NORMAL, NULL, p.border_normal },
-        { "bar_ws_active", &C_WS_ACT, &h_ws_act, p.ws_act },
-        { "bar_ws_active_text", &C_WS_ACT_TX, &h_ws_act_tx, 0xffffff },
-        { "bar_ws_occ", &C_WS_OCC, &h_ws_occ, p.fg },
-        { "bar_ws_empty", &C_WS_EMP, &h_ws_emp, p.ws_emp },
-        { "bar_mode", &C_MODE, &h_mode, p.fg },
-        { "bar_title", &C_TITLE, &h_title, p.fg },
-        { "bar_sys", &C_SYS, &h_sys, p.fg },
-        { "bar_sep", &C_SEP, &h_sep, p.sep },
-        { "bar_task_active", &C_TASK_ACT, &h_task_act, p.ws_act },
-        { "bar_task_active_text", &C_TASK_ACT_TX, &h_task_act_tx, 0xffffff },
-        { "bar_task_text", &C_TASK_TEXT, &h_task_text, p.dim },
-        { "bar_cpu_icon", &C_ICO[0], &h_ico[0], p.ico[0] },
-        { "bar_mem_icon", &C_ICO[1], &h_ico[1], p.ico[1] },
-        { "bar_bat_icon", &C_ICO[2], &h_ico[2], p.ico[2] },
-        { "bar_vol_icon", &C_ICO[3], &h_ico[3], p.ico[3] },
-        { "bar_clock_icon", &C_ICO[4], &h_ico[4], p.ico[4] },
+    /* fb: the color bar_style shows now, so a kept key that is not set keeps it */
+    const struct { const char *key; unsigned long *var; int *set; unsigned long val, fb; } map[] = {
+        { "bar_bg", &BAR_BG, NULL, p.bg, 0 },
+        { "bar_fg", &BAR_FG, NULL, p.fg, 0 },
+        { "bar_acc", &BAR_ACC, NULL, p.acc, 0 },
+        { "bar_dim", &BAR_DIM, NULL, p.dim, 0 },
+        { "border_focus", &BORDER_FOCUS, NULL, p.acc, 0 },
+        { "border_normal", &BORDER_NORMAL, NULL, p.border_normal, 0 },
+        { "bar_ws_active", &C_WS_ACT, &h_ws_act, p.ws_act, BAR_ACC },
+        { "bar_ws_active_text", &C_WS_ACT_TX, &h_ws_act_tx, 0xffffff, BAR_BG },
+        { "bar_ws_occ", &C_WS_OCC, &h_ws_occ, p.fg, BAR_FG },
+        { "bar_ws_empty", &C_WS_EMP, &h_ws_emp, p.ws_emp, BAR_DIM },
+        { "bar_mode", &C_MODE, &h_mode, p.fg, BAR_FG },
+        { "bar_title", &C_TITLE, &h_title, p.fg, BAR_DIM },
+        { "bar_sys", &C_SYS, &h_sys, p.fg, BAR_FG },
+        { "bar_sep", &C_SEP, &h_sep, p.sep, BAR_DIM },
+        { "bar_task_active", &C_TASK_ACT, &h_task_act, p.ws_act, h_ws_act ? C_WS_ACT : BAR_ACC },
+        { "bar_task_active_text", &C_TASK_ACT_TX, &h_task_act_tx, 0xffffff, h_ws_act_tx ? C_WS_ACT_TX : BAR_BG },
+        { "bar_task_text", &C_TASK_TEXT, &h_task_text, p.dim, h_title ? C_TITLE : BAR_DIM },
+        { "bar_cpu_icon", &C_ICO[0], &h_ico[0], p.ico[0], BAR_ACC },
+        { "bar_mem_icon", &C_ICO[1], &h_ico[1], p.ico[1], BAR_ACC },
+        { "bar_bat_icon", &C_ICO[2], &h_ico[2], p.ico[2], BAR_ACC },
+        { "bar_vol_icon", &C_ICO[3], &h_ico[3], p.ico[3], BAR_ACC },
+        { "bar_clock_icon", &C_ICO[4], &h_ico[4], p.ico[4], BAR_ACC },
     };
     for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
-        if (in_keep(map[i].key)) continue; /* wallpaper_keep: config value stays */
+        if (in_keep(map[i].key)) { /* wallpaper_keep: config value stays */
+            if (map[i].set && !*map[i].set) { *map[i].var = map[i].fb; *map[i].set = 1; }
+            continue;
+        }
         *map[i].var = map[i].val;
         if (map[i].set) *map[i].set = 1;
     }
