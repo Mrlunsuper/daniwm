@@ -35,6 +35,7 @@
 #include "tray.h"
 #include "xerr.h"
 #include "gestures.h"
+#include "wallcolor.h"
 
 /* ---- _NET_ACTIVE_WINDOW focus-fight guard ----
  * Spammy pages (window.focus() on blur, competing across two browsers)
@@ -310,10 +311,11 @@ int main(int argc, char **argv) {
     sh = DisplayHeight(dpy, screen);
 
     load_config(NULL);
+    wallcolor_apply();
 
     XSetErrorHandler(xerror_other_wm);
     XSelectInput(dpy, root, SubstructureRedirectMask | SubstructureNotifyMask
-                 | EnterWindowMask | KeyPressMask | ButtonPressMask);
+                 | EnterWindowMask | KeyPressMask | ButtonPressMask | PropertyChangeMask);
     XSync(dpy, False);
     XSetErrorHandler(xerror_ignore);
     ewmh_init();
@@ -767,6 +769,15 @@ int main(int argc, char **argv) {
         }
         case PropertyNotify: {
             XPropertyEvent *pe = &ev.xproperty;
+            if (pe->window == root) {
+                /* feh/nitrogen set a new wallpaper */
+                if (wallcolor_is_atom(pe->atom) && wallcolor_apply()) {
+                    bar_style();
+                    for (Client *t = clients; t; t = t->next)
+                        XSetWindowBorder(dpy, t->win, (t == sel) ? BORDER_FOCUS : BORDER_NORMAL);
+                }
+                break;
+            }
             if (tray_has(pe->window)) {
                 tray_handle_property(pe->window, pe->atom);
                 break;

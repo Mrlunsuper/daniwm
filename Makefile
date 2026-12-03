@@ -56,7 +56,7 @@ CAIRO_LIBS = $(shell pkg-config --libs cairo)
 endif
 
 SRCS = src/overview.c src/state.c src/monitor.c src/sysmon.c src/bar.c src/ewmh.c \
-       src/layout.c src/client.c src/mouse.c src/keys.c src/config.c src/tray.c src/rename.c src/xerr.c src/swipe.c src/gestures.c src/main.c
+       src/layout.c src/client.c src/mouse.c src/keys.c src/config.c src/tray.c src/rename.c src/xerr.c src/swipe.c src/gestures.c src/wallcolor.c src/main.c
 OBJS = $(SRCS:.c=.o)
 
 all: daniwm dani-comp dani-run

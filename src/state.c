@@ -28,6 +28,8 @@ int h_ico[5];
 int BAR_WS_STYLE = 2;
 int BAR_TASK_STYLE = -1; /* follow BAR_WS_STYLE */
 int BAR_RADIUS = -1; /* capsule */
+int WALLPAPER_COLORS = 0;
+char *WALLPAPER_KEEP = NULL;
 char *BAR_MODULES = NULL;
 char *CLOCK_FMT = NULL;
 char *BAR_SEP_STR = NULL;

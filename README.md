@@ -460,6 +460,8 @@ fit before any task is hidden),
 the tasklist;
 clicks there are no-ops, so a wider value stops ws/task mis-clicks),
 `bar_radius` (-1..32, default -1 = capsule h/2; `0` = square, e.g. `4` = slightly rounded chips),
+`wallpaper_colors` (1/0, default 0 — lấy toàn bộ màu bar + border từ wallpaper do feh/nitrogen đặt (`_XROOTPMAP_ID`); đè mọi màu trong config trừ `bar_urgent`; tự đổi khi đổi wallpaper; không đọc được wallpaper thì dùng màu config),
+`wallpaper_keep` (danh sách key màu, cách bằng dấu cách hoặc phẩy — các màu này giữ giá trị config khi `wallpaper_colors = 1`, vd `wallpaper_keep = bar_bg bar_clock_icon`; nhận: `bar_bg bar_fg bar_acc bar_dim border_focus border_normal bar_ws_active bar_ws_active_text bar_ws_occ bar_ws_empty bar_mode bar_title bar_sys bar_sep bar_task_active bar_task_active_text bar_task_text bar_cpu_icon bar_mem_icon bar_bat_icon bar_vol_icon bar_clock_icon`; tên sai thì báo lỗi lúc đọc config),
 `bar_task_style` (`follow` default = theo `bar_ws_style` | `pill` | `underline` | `block` | `none` = chỉ màu chữ),
 `bar_task_active` (nền task đang focus — pill/block/underline; bỏ trống = theo ws active / pill mờ),
 `bar_task_active_text` (chữ task đang focus), `bar_task_text` (alias `bar_task_normal` — chữ task thường; urgent vẫn dùng `bar_urgent`),

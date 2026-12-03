@@ -97,6 +97,8 @@ extern int h_ico[5];
 extern int BAR_WS_STYLE; /* 0=underline 1=block 2=pill (default) */
 extern int BAR_TASK_STYLE; /* -1=follow ws 0=underline 1=block 2=pill 3=none */
 extern int BAR_RADIUS; /* chip corner radius px; -1 = capsule (h/2) */
+extern int WALLPAPER_COLORS; /* 1 = bar/border colors from the wallpaper */
+extern char *WALLPAPER_KEEP; /* color keys that keep the config value */
 extern char *BAR_MODULES;  /* order+visibility: e.g. "cpu mem bat vol clock" */
 extern char *CLOCK_FMT;    /* strftime fmt, default "%d/%m %H:%M" */
 extern char *BAR_SEP_STR;  /* separator between right modules, default "·" */

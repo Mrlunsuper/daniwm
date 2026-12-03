@@ -28,6 +28,7 @@
 #include "layout.h"
 #include "mouse.h"
 #include "tray.h"
+#include "wallcolor.h"
 #include "xerr.h"
 
 static char *xstrdup(const char *s) {
@@ -273,7 +274,8 @@ void config_defaults(void) {
     h_task_act = h_task_act_tx = h_task_text = 0;
     for (int i = 0; i < 5; i++) h_ico[i] = 0;
     C_URGENT = 0xeb6f92; C_SEP = 0; h_urgent = h_sep = 0; BAR_WS_STYLE = 2;
-    BAR_TASK_STYLE = -1; BAR_RADIUS = -1;
+    BAR_TASK_STYLE = -1; BAR_RADIUS = -1; WALLPAPER_COLORS = 0;
+    free(WALLPAPER_KEEP); WALLPAPER_KEEP = NULL;
     BAR_H = 24; WS_W = 46; BAR_WS_PAD = 12; ui_scale = 1.0f;
     BAR_GAP = 3;
     BAR_PAD_L = 10; BAR_PAD_R = 12;
@@ -451,6 +453,18 @@ static void parse_scalar(char *key, char *val) {
         v = strtol(val, NULL, 10);
         if (v >= 0 && v <= 32) BAR_WS_PAD = (int)v;
         else fprintf(stderr, "daniwm: bad bar_ws_pad '%s' (want 0..32)\n", val);
+    } else if (!strcmp(key, "wallpaper_colors")) {
+        if (parse_bool(val, &b)) WALLPAPER_COLORS = b;
+    } else if (!strcmp(key, "wallpaper_keep")) {
+        char *dup = xstrdup(val);
+        if (dup) {
+            free(WALLPAPER_KEEP); WALLPAPER_KEEP = dup;
+            char tmp[512];
+            snprintf(tmp, sizeof(tmp), "%s", val);
+            for (char *t = strtok(tmp, " \t,"); t; t = strtok(NULL, " \t,"))
+                if (!wallcolor_key_ok(t))
+                    fprintf(stderr, "daniwm: wallpaper_keep: unknown color key '%s'\n", t);
+        }
     } else if (!strcmp(key, "tray")) {
         if (parse_bool(val, &b)) tray_on = b;
     } else if (!strcmp(key, "tray_size") || !strcmp(key, "tray_icon_size")) {
@@ -917,7 +931,7 @@ void load_config(const char *path) {
             strcmp(k, "bar_show_layout") && strcmp(k, "bar_layout_on") && strcmp(k, "show_layout") &&
             strcmp(k, "bar_show_tasks") && strcmp(k, "show_tasks") &&
             strcmp(k, "bar_task_w") && strcmp(k, "task_w") &&
-            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") &&
+            strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") && strcmp(k, "wallpaper_colors") && strcmp(k, "wallpaper_keep") &&
             strcmp(k, "bar_ws_task_gap") && strcmp(k, "ws_task_gap") &&
             strcmp(k, "bar_task_gap") &&
             strcmp(k, "bar_h") && strcmp(k, "bar_gap") && strcmp(k, "ico_cpu") &&
@@ -999,6 +1013,7 @@ void k_reload(int unused) {
     (void)unused;
     gestures_reset("config-reload");
     load_config(NULL);
+    wallcolor_apply();
     animation_settings_publish();
     gestures_configure();
     for (int i = 0; i < NWS; i++) {
