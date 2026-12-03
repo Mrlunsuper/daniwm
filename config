@@ -2,18 +2,14 @@
 # key = value, # comment. Reload nóng bằng Super+Shift+r (không cần restart).
 # Dòng bind đầu tiên thay toàn bộ bảng phím mặc định; rule đầu tiên thay rules mặc định.
 
-# ---------- Three-finger swipe (opt-in; set swipe_enabled = 1) ----------
-# Up shows overview; down cancels/hides. Left/right select while open,
-# otherwise switch workspaces. Super+O also toggles; Enter commits, Esc cancels.
-# Requires XI2.4 and verified touchpad delivery; grabs may affect other swipes.
-swipe_enabled = 0
-swipe_threshold = 80   # finite 1..10000, accumulated XI gesture delta units
-swipe_wrap = 0         # stop at first/last workspace
-swipe_reverse = 0      # default left=next, right=previous
-swipe_debug = 0        # opt-in diagnostic logging to stderr
-
+# ---------- three-finger workspace swipe ----------
+swipe_enabled = 1
+swipe_debug = 0
+swipe_threshold = 80
+swipe_wrap = 0
+swipe_reverse = 0
 # ---------- terminal & menu ----------
-# Đổi terminal: sửa 1 dòng term = ghostty | kitty | foot | xterm
+# Đổi terminal: sửa 1 dòng term = alacritty | foot | xterm
 term = alacritty
 menu = dani-run                          # launcher cua nha (drun/fav/power); cu: rofi -show drun
 rename_cmd = rofi -dmenu -i -p rename  # prompt của ws_rename (stdout = tên mới;
@@ -29,50 +25,48 @@ bind+ = mod+Shift+p:exec dani-run --power
 # AI chat (dani-ai, BYOK): mo terminal tro chuyen. Key dani-ai doc tu
 # ~/.config/daniwm/ai.system, API key qua DANI_AI_API_KEY.
 bind+ = mod+Shift+a:exec alacritty -e dani-ai chat
+# Start DDEV (wcvdev)
+bind+ = mod+Shift+d:exec alacritty -e bash -c 'cd /home/dani/Projects/wcvdev && ddev start; read -rp "Enter to close..."'
 # mod+d (menu) đã có ở list bên dưới, không cần thêm.
 
 # ---------- general ----------
 mod = super                          # super | alt | ctrl
-workspaces = 7                       # 1..10 — đồng bộ với bspwm (I-VII)
+workspaces = 4                       # 1..10 — đồng bộ với bspwm (I-VII)
 # tên workspace (hiện trên bar + _NET_DESKTOP_NAMES cho pager).
 # Dạng khác: "My Web" (giữ space) | 1:Web 2:Code (theo index) | ws_name_1 = Web.
 # Thiếu tên = hiện số. Reload nóng Super+Shift+r.
-ws_names = chat dev web term trade mics wtf # tên ws1..6, ws7 hiện số
+ws_names = chat dev web term # tên ws1..6, ws7 hiện số
 ws_icon_1 =   # icon từng ws (Nerd Font, hiện trước tên trên bar)
 ws_icon_2 = 
 ws_icon_3 = 
 ws_icon_4 = 
-ws_icon_5 = 
-ws_icon_6 = 
-ws_icon_7 = 
 mfact = 0.50                        # master chiếm 0.1..0.9 chiều ngang
 nmaster = 1                          # số cửa sổ master
 border = 1                           # viền mảnh như macOS
 border_focus = 0A84FF                # macOS blue (focused)
 border_normal = 2C2C2E               # gần như nền (unfocused)
 gaps_on = 1
-gap_outer = 12
-gap_inner = 12
-# ---------- dani-comp (compositor của nhà trồng, thay picom) ----------
-# Phases 1A/1B: mặc định tắt. Bật compositor=1 + animations=1 để fade-in/out.
-# Không chạy đồng thời fastcompmgr/picom trong autostart.sh.
-compositor = 0
-animations = 0
+gap_outer = 6
+gap_inner = 6
+# ---------- dani-comp (compositor của nhà trồng) ----------
+# compositor = 1: daniwm tự chạy dani-comp (--shadow --no-fade --dim 1 --wm-settings).
+# Không start dani-comp/picom/fastcompmgr trong autostart.sh.
+# Toggle nóng để restart/test: bind = mod+c:compositor  (tùy chọn)
+compositor = 1
+animations = 1
 reduce_motion = 0
-animation_open_ms = 140           # số nguyên 0..1000; 0 = instant
-animation_close_ms = 100          # close/withdraw only; monocle/scratchpad vẫn instant
-animation_layout_ms = 0            # best-effort movement; 0 = instant, mismatch input/visual accepted
-animation_workspace_ms = 0         # crossfade/slide khi đổi workspace; 0..400, 0 = instant; input sang ws mới ngay
-animation_workspace_style = fade   # fade | slide (trượt ngang cả màn hình); cần animation_workspace_ms > 0, slide nên ~300
-animation_window_style = fade      # fade | bounce (phóng/thu 85%..100% khi mở/đóng, nên open ~280, close ~200)
-animation_overview_ms = 0          # overview fade in/out + highlight ô chọn; 0..250, 0 = instant
-corner_radius = 0                  # bo góc cửa sổ (px, 0..24, 0 = vuông); cần compositor = 1
-comp_vsync = 1                     # 0 = không chờ vblank: gõ/cuộn ít trễ hơn, có thể xé hình; áp dụng khi dani-comp khởi động lại
-# Reload cập nhật motion, không start/stop compositor; dùng toggle hoặc startup.
-# Chạy tay: dani-comp --wm-settings để nhận config WM (CLI mặc định độc lập).
-# Toggle: bind = mod+c:compositor (chỉ dani-comp tương thích trên display này)
+animation_open_ms = 280
+animation_close_ms = 200
+animation_layout_ms = 0          # thử 160 nếu muốn (best-effort, có lệch input)
+animation_workspace_ms = 300
+animation_workspace_style = slide
+animation_window_style = bounce
+animation_overview_ms = 110
+corner_radius = 12                 # bo góc cửa sổ (px, 0..24); cần compositor = 1
+comp_vsync = 0                     # không chờ vblank: gõ/cuộn ít trễ hơn (có thể xé hình)
 bar_on = 1
 tray = 1                          # system tray XEmbed ở mép phải bar (1/0)
+tray_size = 16                    # cỡ icon tray (px, 8..64; 0 = tự tính từ bar_h, tối đa 22)
 tray_gap = 8                     # khoảng cách giữa các icon tray (px, 0..32)
 bar_h = 32                          # mỏng như menu bar macOS
 bar_ws_pad = 12                   # padding chữ 2 bên trong ô workspace có tên (px, 0..32)
@@ -80,7 +74,8 @@ ws_w = 36
 bar_pad_l = 8
 bar_pad_r = 16
 # màu bar: hex 6 số, có thể có #. Áp ngay khi reload.
-# macOS dark:
+wallpaper_colors = 1   # lấy hết màu bar + border theo wallpaper (feh), đè các màu dưới (trừ bar_urgent)
+# macOS dark (bản cũ Everblush: config.bak-everblush)
 bar_bg = 1C1C1E
 bar_fg = F5F5F7
 bar_acc = 0A84FF
@@ -94,29 +89,30 @@ bar_ws_empty       = 636366   # chữ workspace trống (muted)
 bar_urgent         = FF453A   # ws urgent + pin yếu + MUTE (macOS red)
 bar_sep            = 2C2C2E   # bottom border (mảnh, tối)
 bar_gap            = 2        # spaces giữa các module phải (0..8)
-# separator phải (vd: · | / •). Để trống = chỉ cách spaces (kiểu macOS)
+# separator phải: để trống = chỉ cách spaces (kiểu macOS)
 bar_sep_str        =
 bar_modules        = cpu mem bat vol clock  # thứ tự + ẩn/hiện (xóa tên là ẩn, default đủ: "cpu mem bat vol clock"; máy bàn không pin thì `bat` tự ẩn)
 clock_fmt          = %a %d %b  %H:%M  # kiểu macOS: Mon 24 Nov  10:51
-bar_show_title     = 1       # tiêu đề cửa sổ đang focus bên trái (1/0)
-bar_show_tasks     = 0        # nút task Awesome: click-trái focus, click-giữa đóng (1/0)
-bar_task_w         = 280     # rộng mỗi nút task (px, 0 = auto chia đều; vd 160)
+bar_show_title     = 1       # tiêu đề cửa sổ trái (1/0)
+bar_show_tasks     = 1        # nút task Awesome: click-trái focus, click-giữa đóng (1/0)
+bar_task_w         = 360     # rộng tối đa mỗi nút task (px, 0 = auto chia đều); tự co lại khi nhiều cửa sổ
 bar_task_pad       = 12        # padding chữ trong nút task (px, 0..32)
 bar_ws_task_gap    = 32        # vùng chết giữa ws và tasklist + vạch chia (px, 0..64; click vào đây = no-op)
-# style task list (khi bar_show_tasks = 1): pill | underline | block | none
+# style task list: đồng bộ với ws (pill + iris) | đổi pill->underline/block/none nếu thích
 bar_task_style        = pill
-bar_radius            = -1   # bo góc chip (px, 0 = vuông, -1 = viên thuốc h/2)
+bar_radius            = 4    # bo góc chip (px, 0 = vuông, -1 = viên thuốc h/2)
 bar_task_active       = 3A3A3C   # nền task đang focus (= bar_ws_active)
 bar_task_active_text  = FFFFFF   # chữ task đang focus
-bar_task_text         = 98989D   # chữ task thường; urgent vẫn dùng bar_urgent
+bar_task_text         = 98989D   # chữ task thường (dịu, như macOS)
 bar_show_layout    = 0        # icon tile/monocle + số cửa sổ (1/0)
 # icon cụm phải: mặc định là icon Nerd Font (đẹp nhất với font Nerd bên dưới),
 # tự rớt về C/M/B/V nếu máy thiếu font. Muốn chữ thường thì mở 3 dòng này:
 # ico_cpu = CPU
 # ico_vol = VOL
 # ico_mem = MEM
+ico_cpu = 󰐰   # nf-md-pulse (nhịp đập)
 
-bar_mode           = F5F5F7   # số cửa sổ (icon tile/monocle dùng bar_acc)
+bar_mode           = F5F5F7
 bar_title          = F5F5F7   # tiêu đề cửa sổ đang focus (sáng như macOS)
 bar_sys            = F5F5F7   # giá trị sysmon (icon dùng bar_acc)
 bar_cpu_icon       = 30D158   # màu icon từng module (mặc định = bar_acc)
@@ -124,13 +120,12 @@ bar_mem_icon       = BF5AF2
 bar_bat_icon       = FFD60A
 bar_vol_icon       = 0A84FF
 bar_clock_icon     = 98989D
-# font bar: fontconfig pattern. bar_h=32 hợp với size=9.
+# font bar: fontconfig pattern. bar_h=36 hợp với size=11.
 font = Noto Sans:size=9          # chữ sans như macOS; icon tự lấy từ Nerd Font
 # Không có Nerd Font vẫn đẹp (tự rớt về chữ C/M/B/V).
 
 # ---------- rules ----------
-# class:title:float:ws[:layout[:size]]   (* = bất kỳ; float|tile; ws 1-based, ≤ workspaces; layout = tile|monocle)
-# size (chỉ cho float): WxH pixel (1000x650) hoặc % vùng làm việc (60%x70%); bỏ trống = size app tự xin
+# class:title:float:ws[:layout]   (* = bất kỳ; float|tile; ws 1-based, ≤ workspaces; layout = tile|monocle)
 rule = scratchpad:*:float:*
 rule = Gimp:*:float:*
 rule = mpv:*:float:*
@@ -140,43 +135,13 @@ rule = brave-browser:*:tile:3
 rule = thunar:*:float:*:*:60%x70%
 rule = helium:*:tile:3
 rule = helium:Sign in:float:*
-# opacity = class:pct (class/instance substring, 1..100); needs compositor = 1
-#opacity = Alacritty:85
-# blur = class: blur behind matching windows; blur_strength = 1..4 (default 3)
-#blur = Alacritty
-#blur_strength = 3
-rule = WCVF:*:tile:2
-rule = WCVP:*:tile:2
-rule = WCVE:*:tile:2
-rule = WCVSU:*:tile:2
-rule = WCVStripe:*:tile:2
-rule = SaveTo:*:tile:2
-rule = WWP:*:tile:2
-rule = WWPP:*:tile:2
-rule = WWQ:*:tile:2
-rule = WPAY:*:tile:2
-rule = WWOF:*:tile:2
-rule = WSED:*:tile:2
-rule = WSLC:*:tile:2
-rule = BB:*:tile:2
-rule = BBP:*:tile:2
-rule = CHP:*:tile:2
-rule = RU:*:tile:2
-rule = SaveToPro:*:tile:2
-rule = SAI:*:tile:2
-rule = WCVM:*:tile:2
-rule = WCVPAY:*:tile:2
-rule = WCSA:*:tile:2
-rule = WCVT:*:tile:2
-rule = WCVBOOK:*:tile:2
-rule = WCVSUB:*:tile:2
-rule = WST:*:tile:2
-rule = WAD:*:tile:2
+blur = Alacritty
+blur_strength = 1
+rule = ZDEV:*:tile:2                 # mỗi session zellij 1 cửa sổ (zsw), giữ layout của ws
 
 bind+ = mod+c:exec dani-run --calc
 # ---------- bảng phím ----------
 # focus & cửa sổ
-bind = mod+o:overview_toggle
 bind = mod+j:focus_next
 bind = mod+k:focus_prev
 bind = mod+ctrl+h:move_left
@@ -191,6 +156,8 @@ bind = mod+f:fullscreen
 bind = mod+space:toggle               # tile <-> monocle
 bind = mod+t:tile
 bind = mod+m:monocle
+bind = mod+o:overview_toggle      # overview các workspace (Phase 4 fade)
+bind = mod+w:expose_toggle         # cửa sổ của ws đang xem (Exposé)
 
 # spawn
 bind = mod+Return:spawn_term
@@ -199,6 +166,8 @@ bind = mod+s:scratch                  # hiện/ẩn scratchpad
 bind = mod+Shift+n:ws_rename          # đổi tên workspace đang xem (rofi/dmenu)
 bind = mod+Print:exec flameshot gui
 bind = mod+e:exec thunar
+bind = mod+ctrl+p:exec sh -c "$HOME/.config/daniwm/power-profile.sh"   # power-saver -> balanced -> performance
+bind = mod+Shift+w:exec sh -c "$HOME/.config/daniwm/set-wallpaper.sh --random"   # wallpaper ngẫu nhiên (màu bar đổi theo)
 
 # master / layout / gaps / bar
 bind = mod+h:mfact_dec
@@ -231,6 +200,11 @@ bind = mod+Shift+7:mv7
 bind = mod+Shift+r:reload_config
 bind = mod+ctrl+r:restart               # thay binary tại chỗ, giữ nguyên cửa sổ
 bind = mod+ctrl+e:quit               # thoát WM (kết thúc session X)
+
+# phím âm lượng (laptop)
+bind = XF86AudioRaiseVolume:vol_up
+bind = XF86AudioLowerVolume:vol_down
+bind = XF86AudioMute:vol_mute
 rule = flameshot:*:float:*
 rule = telegram:*:float:*
 rule = local:*:float:7
@@ -240,3 +214,4 @@ rule = local:*:float:7
 #rule = *:MetaTrader:float:*
 #rule = *:Wine Desktop:float:*
 rule = explorer.exe:*:tile:* # mở Explorer mặc định ở monocle
+

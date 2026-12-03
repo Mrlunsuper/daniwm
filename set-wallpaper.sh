@@ -1,13 +1,20 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-WALLPAPER_FILE="$HOME/.config/awesome/wallpaper.txt"
-DEFAULT_WALLPAPER="/home/dani/Pictures/Wallpapers/christmas-tree-christmas-decoration-xmas-background-3085x2182-1198.jpg"
+WALLPAPER_FILE="$HOME/.config/daniwm/wallpaper.txt"
+DEFAULT_WALLPAPER="$HOME/fedora-config/wallpapers/clay-banks-u27Rrbs9Dwc-unsplash.jpg"
 
 if [ ! -f "$WALLPAPER_FILE" ]; then
     echo "$DEFAULT_WALLPAPER" > "$WALLPAPER_FILE"
 fi
 
-if [ $# -eq 0 ]; then
+if [ "$1" = "--random" ]; then
+    # random image from the folder of the current wallpaper, not the current one
+    CUR=$(cat "$WALLPAPER_FILE")
+    WALLPAPER=$(find "$(dirname "$CUR")" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) \
+        ! -path "$CUR" | shuf -n 1)
+    [ -z "$WALLPAPER" ] && exit 1
+    echo "$WALLPAPER" > "$WALLPAPER_FILE"
+elif [ $# -eq 0 ]; then
     WALLPAPER=$(cat "$WALLPAPER_FILE")
 else
     WALLPAPER="$1"
