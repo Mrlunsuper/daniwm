@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>daniwm — X11 tiling WM, bar, compositor, launcher, AI chat</title>
-<meta name="description" content="daniwm: bộ desktop X11 tối giản — tiling WM (C, Xinerama/Xft), bar có sysmon + tasklist + tray, compositor dani-comp, launcher dani-run và chat AI dani-ai (BYOK, Python stdlib).">
+<meta name="description" content="daniwm: bộ desktop X11 tối giản — tiling WM (C, Xinerama/Xft), bar có sysmon + tasklist + tray, compositor dani-comp, launcher dani-run và agent code dani-ai (BYOK, Python stdlib).">
 <meta name="color-scheme" content="dark">
 <style>
   :root{
@@ -170,9 +170,6 @@
     <a href="#comp">Compositor</a>
     <a href="#run">Launcher</a>
     <a href="#ai">dani-ai</a>
-    <a href="#aitools">Tools</a>
-    <a href="#repl">REPL</a>
-    <a href="#flags">Flags</a>
     <a href="#verify">Test</a>
     <a href="#safety">Bảo mật</a>
     <a href="#troubleshoot">Sự cố</a>
@@ -186,7 +183,7 @@
     <p class="lead">
       Bộ desktop X11 tối giản: tiling + monocle, bar có sysmon và tasklist kiểu Awesome,
       compositor <code>dani-comp</code>, launcher <code>dani-run</code> thay rofi,
-      và chat AI <code>dani-ai</code> trong terminal.
+      và agent code <code>dani-ai</code> trong terminal.
       Không Electron, không framework — chỉ C với Xlib và một file Python stdlib.
     </p>
     <div class="btns">
@@ -212,7 +209,7 @@
       <div class="card"><h4>Drag &amp; drop kiểu bspwm</h4><p><kbd>Super</kbd>+kéo cửa sổ lên tile khác để hoán đổi (tile đích sáng viền dày); thả ra ngoài thành float, thả sang monitor khác thì re-tile.</p></div>
       <div class="card"><h4>Compositor <code>dani-comp</code></h4><p>Shadow mềm 7 lớp kiểu picom, fade-in 160ms, dim cửa sổ không focus, tôn trọng <code>_NET_WM_WINDOW_OPACITY</code>.</p></div>
       <div class="card"><h4>Launcher <code>dani-run</code></h4><p>Thay rofi: danh sách drun fuzzy, icon thật từ icon theme, grid favorite, power menu, calculator.</p></div>
-      <div class="card"><h4>AI chat <code>dani-ai</code></h4><p>BYOK, OpenAI-compatible, tool use, provider profile, session/undo, paste ảnh — mở bằng <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>a</kbd>.</p></div>
+      <div class="card"><h4>Agent code <code>dani-ai</code></h4><p>BYOK, OpenAI-compatible: đọc/sửa file, chạy lệnh có xác nhận, diff màu — mở bằng <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>a</kbd>.</p></div>
       <div class="card"><h4>Restart giữ client</h4><p><kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>r</kbd> exec binary mới đè lên process cũ — cửa sổ, workspace, fullscreen và focus còn nguyên.</p></div>
       <div class="card"><h4>Test headless</h4><p>Hàng chục suite trên Xvfb + <code>xdotool</code> (geometry, strut, randr, tray, restart, click-delivery, focus-model…), chạy được từ Wayland.</p></div>
     </div>
@@ -420,179 +417,18 @@ dani-run --calc       <span class="c"># calculator: + - * / % ^, ngoặc, sqrt/s
 
 <section id="ai">
   <div class="wrap">
-    <h2>AI chat — <code>dani-ai</code></h2>
-    <p class="sub">BYOK, OpenAI-compatible, Python stdlib một file — không pip, không venv. Mở trong daniwm bằng <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>a</kbd>.</p>
-<pre class="cmds"><code>dani-ai "cau hoi"                 <span class="c"># hỏi nhanh (stream mặc định)</span>
-dani-ai chat                      <span class="c"># REPL tương tác</span>
-dani-ai chat --continue [ten]     <span class="c"># mở lại chat cũ (ID riêng; last = checkpoint mới nhất)</span>
-dani-ai models                    <span class="c"># liệt kê model từ API</span>
-dani-ai history                   <span class="c"># liệt kê chat đã lưu</span>
-dani-ai history export TEN json ~/chat-backup.json   <span class="c"># xuất (json|md), local, không cần key</span>
-dani-ai history delete TEN CONFIRM                   <span class="c"># xoá đúng snapshot TEN</span>
-dani-ai tools                     <span class="c"># liệt kê tool builtin + custom</span>
-cat README.md | dani-ai --no-tools "Tom tat"         <span class="c"># chế độ pipe</span></code></pre>
-
-    <h3>Key, endpoint, model</h3>
-    <p>Key: <code>--api-key</code> → <code>DANI_AI_API_KEY</code> → <code>OPENAI_API_KEY</code> → <code>DEEPSEEK_API_KEY</code> →
-      <code>~/.config/daniwm/ai.key</code> (3 dòng: key, base, model). System prompt: <code>--system</code> → <code>--system-file</code> →
-      <code>DANI_AI_SYSTEM_FILE</code> → <code>~/.config/daniwm/ai.system</code>.</p>
-<pre class="cmds"><code><span class="c"># Chạy trong repo daniwm</span>
-cp ai.system.example ~/.config/daniwm/ai.system
-dani-ai --system "Trả lời ngắn gọn bằng tiếng Việt." "Giải thích X11"
-dani-ai --show-config             <span class="c"># xem cấu hình đã resolve</span></code></pre>
-    <div class="note"><strong>Đường dẫn:</strong> <code>DANI_AI_KEY_FILE</code> đổi vị trí file key; <code>DANI_AI_API_BASE</code>/<code>DANI_AI_MODEL</code> đổi endpoint/model. Mọi đường dẫn cấu hình mặc định dùng <code>$XDG_CONFIG_HOME/daniwm</code> nếu biến này được đặt, thay cho <code>~/.config/daniwm</code>.</div>
-
-    <h3>Provider profiles (opt-in)</h3>
-    <p><code>--profile NAME</code> + <code>~/.config/daniwm/ai.profiles.json</code> (nên <code>chmod 600</code>) ghim base URL, model và tên biến môi trường chứa key; khai báo <code>capabilities</code> thủ công
-      (<code>tools</code>, <code>vision</code>, <code>stream</code>, <code>token_parameter</code>) — không tự probe.</p>
-<pre><code>{
-  "version": 1,
-  "profiles": {
-    "openai-mini": {
-      "base": "https://api.openai.com/v1",
-      "model": "gpt-4o-mini",
-      "key_env": "OPENAI_API_KEY",
-      "capabilities": {
-        "tools": true, "vision": true, "stream": true,
-        "token_parameter": "max_completion_tokens"
-      }
-    }
-  }
-}</code></pre>
+    <h2>Agent code — <code>dani-ai</code></h2>
+    <p class="sub">Agent nhỏ trong terminal, một file Python stdlib. Xem đầy đủ ở <a href="pages/dani-ai.html">trang dani-ai</a>.</p>
+<pre class="cmds"><code>dani-ai                       <span class="c"># mở agent trong thư mục hiện tại</span>
+dani-ai "cau hoi"             <span class="c"># hỏi một lần rồi thoát</span>
+cat log | dani-ai "tom tat"   <span class="c"># stdin được thêm vào prompt</span>
+dani-ai -c                    <span class="c"># mở lại phiên gần nhất của thư mục này</span></code></pre>
     <ul class="tight">
-      <li>Không dùng <code>--profile</code> thì key/base/model resolve như cũ; profile <strong>không</strong> fallback sang <code>ai.key</code> hay biến env khác.</li>
-      <li>Không lưu key trong JSON. <code>--api-base</code>/<code>--api-key</code> bị từ chối khi dùng profile; <code>--model</code> chỉ nhận nếu trùng model profile; <code>/model</code> bị khoá.</li>
-      <li><code>tools:false</code> tắt runner, <code>stream:false</code> chọn nonstream, <code>vision:false</code> từ chối gửi ảnh kể cả khi resume; <code>token_parameter</code> = <code>max_tokens</code> | <code>max_completion_tokens</code> | <code>null</code>.</li>
-      <li>API request bị ràng buộc trong base profile; redirect khác origin vẫn bị chặn. File profile là cấu hình tin cậy — người sửa file có thể đổi nơi nhận key.</li>
+      <li>Cấu hình: <code>~/.config/dani-ai/config.json</code> với <code>api_key</code>, <code>base</code>, <code>model</code> (chmod 600).</li>
+      <li>Đọc file tự chạy; ghi file hiện diff rồi hỏi <kbd>y</kbd>/<kbd>n</kbd>/<kbd>a</kbd>; <code>bash</code> luôn hỏi trừ khi bạn chọn <kbd>a</kbd> hoặc <code>/auto</code>.</li>
+      <li>Phím tắt <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>a</kbd> mở ở <code>$HOME</code>; gõ <code>/cd DIR</code> để chọn dự án.</li>
+      <li>Custom tools: manifest JSON trong <code>~/.config/dani-ai/tools/</code>; có sẵn <code>btc_market</code>, <code>xauusd_market</code>.</li>
     </ul>
-
-    <h3>Paste ảnh</h3>
-    <p><kbd>Ctrl</kbd>+<kbd>V</kbd> đọc clipboard trực tiếp: ảnh PNG/JPEG/WebP/GIF hiện <code>[Ảnh 1]</code> (nhiều ảnh được, mỗi ảnh ≤10 MiB), text chèn tại con trỏ.
-      Cần <code>xclip</code> (X11) hoặc <code>wl-paste</code> (Wayland), GNU readline có bracketed paste, và model/provider hỗ trợ vision + <code>image_url</code>.
-      <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> vẫn là paste text của terminal.</p>
-    <div class="note"><strong>Markdown &amp; stream:</strong> render màu khi chạy trong TTY, giữ text thô khi pipe (<code>--no-color</code>/<code>NO_COLOR</code> để tắt). Stream phải kết thúc bằng <code>[DONE]</code> — JSON lỗi, error event hoặc stream cụt được báo lỗi và không lưu thành câu trả lời hoàn chỉnh.</div>
-  </div>
-</section>
-
-<section id="aitools">
-  <div class="wrap">
-    <h2>Tool use</h2>
-    <p class="sub">Bật mặc định; mặc định <code>--permissions ask</code> — hỏi trước khi ghi file, fetch URL, chạy shell/custom tool. Thao tác đọc file local không hỏi.</p>
-    <table>
-      <thead><tr><th>Tool</th><th>Chức năng và giới hạn</th></tr></thead>
-      <tbody>
-        <tr><td><code>list_files</code></td><td>Liệt kê thư mục, không đệ quy, tối đa 200 mục.</td></tr>
-        <tr><td><code>read_file</code></td><td>Đọc UTF-8 tối đa 2 MiB; phân trang bằng <code>offset</code>/<code>limit</code> (limit ≤ 64.000), báo <code>truncated</code> và <code>next_offset</code>.</td></tr>
-        <tr><td><code>find_files</code></td><td>Tìm đệ quy theo glob tên file; bỏ qua <code>node_modules</code>, <code>vendor</code>, <code>build</code>, <code>dist</code>, <code>__pycache__</code>, <code>venv</code>, <code>coverage</code>, <code>*.o</code>, <code>*.pyc</code> và glob trong <code>.aiignore</code>.</td></tr>
-        <tr><td><code>search_files</code></td><td>Tìm chuỗi nguyên văn đệ quy, trả <code>path:line:text</code>; tối đa 2.000 entry/trang, 100 kết quả, có <code>next_cursor</code>; bỏ file &gt;64 KiB hoặc binary.</td></tr>
-        <tr><td><code>search_text</code></td><td>Tìm chuỗi nguyên văn trong một file, tối đa 100 dòng khớp.</td></tr>
-        <tr><td><code>make_directory</code></td><td>Tạo thư mục + cha còn thiếu, mode <code>700</code>, từ chối symlink và path ngoài root.</td></tr>
-        <tr><td><code>write_file</code></td><td>Chỉ tạo file mới, không ghi đè; thư mục cha phải có sẵn.</td></tr>
-        <tr><td><code>edit_file</code></td><td>Thay một đoạn khớp chính xác <strong>một lần</strong>; lệch hoặc khớp nhiều lần → từ chối.</td></tr>
-        <tr><td><code>fetch_url</code></td><td>Đọc link công khai http(s), trả text + title (20 giây, 2 MiB, 16.000 ký tự); chặn scheme khác, URL có credential, host private/loopback/link-local (SSRF guard cho cả redirect) và file binary. Nội dung web là dữ liệu <em>không</em> đáng tin.</td></tr>
-        <tr><td><code>git_status</code></td><td>Branch + thay đổi của repo chứa tool root; không ghi index, không commit, bỏ submodule.</td></tr>
-        <tr><td><code>run_command</code></td><td><strong>Tắt mặc định</strong>; bật bằng <code>--allow-shell</code> hoặc <code>/shell on</code>. Chạy <code>/bin/sh -c</code> bằng quyền user, timeout 30 giây, output tối đa 64 KiB — <em>không sandbox</em>.</td></tr>
-      </tbody>
-    </table>
-
-    <h3>Quyền &amp; chặn</h3>
-    <ul class="tight">
-      <li><code>--permissions ask</code> (mặc định) hỏi xác nhận, hiện diff trước khi ghi file; <code>read-only</code> chỉ cho đọc file/search/git status (chặn cả fetch URL, shell, custom tool); <code>workspace-write</code> ghi trong workspace + fetch URL không hỏi.</li>
-      <li><code>--yes-tools</code> tự đồng ý prompt nhưng <strong>không</strong> vượt blocklist/read-only; shell vẫn cần <code>--allow-shell</code>. Không có TTY thì prompt bị coi là từ chối.</li>
-      <li><code>--block-tool NAME</code> (lặp lại được, hỗ trợ glob) + file <code>~/.config/daniwm/ai.tools.blocklist</code>; tool bị chặn không xuất hiện trong request.</li>
-      <li><code>--deny-path GLOB</code> chặn đọc/ghi và ẩn entry khỏi list/find/search (ưu tiên cao hơn write allowlist); <code>--write-path GLOB</code> giới hạn nơi được ghi; <code>--allow-domain HOST</code> ghim domain cho <code>fetch_url</code> (kiểm cả redirect).</li>
-      <li>Ghi/sửa file dùng file tạm + publish atomic, giữ quyền; file mới mode <code>600</code>; giới hạn 64 KiB/file; từ chối path tuyệt đối, <code>..</code>, symlink, hardlink, file ẩn/nhạy cảm, device/FIFO.</li>
-      <li><code>/root &lt;dir&gt;</code> đổi tool root ngay trong chat (xoá hội thoại để tránh lẫn project); <code>/shell on|off</code> bật/tắt shell cho phiên.</li>
-      <li>Budget mỗi lượt user: mặc định 64 tool call và 1 MiB tool-result (đổi bằng <code>--max-tool-calls</code>/<code>--max-tool-output</code>).</li>
-    </ul>
-
-    <h3>Custom tools</h3>
-    <p>Mỗi tool = 1 manifest <code>&lt;ten&gt;.json</code> + script bất kỳ trong <code>~/.config/daniwm/ai.tools/</code> (<code>$XDG_CONFIG_HOME</code> được tôn trọng).
-      Arguments validate theo JSON Schema con rồi gửi qua stdin (không qua shell); <code>command</code> là argv chạy trực tiếp với cwd = tool root;
-      biến môi trường chứa <code>*API_KEY*</code>/<code>*TOKEN*</code>/<code>*SECRET*</code>/<code>*PASSWORD*</code>/<code>*CREDENTIAL*</code> không được truyền;
-      <code>confirm: true</code> để hỏi trước khi chạy. Tên tool khớp <code>^[a-z][a-z0-9_]{1,40}$</code>, tối đa 32 custom tool; manifest lỗi bị bỏ qua và ghi trong <code>--show-config</code>.</p>
-<pre><code>{
-  "name": "btc_market",
-  "description": "Read public Binance USD-M futures data. Read-only.",
-  "command": ["python3", "{manifest_dir}/btc_market.py"],
-  "timeout": 30,
-  "output_limit": 131072,
-  "confirm": false,
-  "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}}
-}</code></pre>
-<pre class="cmds"><code>mkdir -p ~/.config/daniwm/ai.tools
-cp ~/daniwm/ai.tools/* ~/.config/daniwm/ai.tools/
-dani-ai "Lay du lieu BTC 4h va nhan xet xu huong"   <span class="c"># model tự gọi btc_market</span>
-dani-ai --tools-dir ./ai.tools tools                <span class="c"># xem tool từ thư mục khác</span></code></pre>
-    <div class="warn"><strong>Gold = futures proxy:</strong> tool <code>xauusd_market</code> lấy dữ liệu Yahoo Finance <strong>GC=F (COMEX gold futures)</strong>, <em>không phải</em> XAUUSD spot; giá có thể trễ, lệch basis và bị ảnh hưởng roll hợp đồng. Không đặt lệnh, không có funding/OI — không dùng làm execution feed. Yahoo có thể rate-limit hoặc block.</div>
-    <div class="warn"><strong>Không phải sandbox:</strong> <code>--tool-root</code> chỉ là working directory, không ngăn <code>run_command</code> hay custom tool truy cập ngoài thư mục. Shell chạy bằng quyền của bạn. Chặn <code>run_command</code> hoặc dùng <code>--no-tools</code> khi không tin nội dung đầu vào.</div>
-  </div>
-</section>
-
-<section id="repl">
-  <div class="wrap">
-    <h2>REPL</h2>
-    <p class="sub">Trong <code>dani-ai chat</code>, lệnh bắt đầu bằng <code>/</code>.</p>
-    <table>
-      <thead><tr><th>Lệnh</th><th>Chức năng</th></tr></thead>
-      <tbody>
-        <tr><td><code>/help</code></td><td>Hiện hướng dẫn lệnh.</td></tr>
-        <tr><td><code>/model [tên]</code></td><td>Đặt model; không có tên thì lấy danh sách để chọn (bị khoá khi dùng <code>--profile</code>).</td></tr>
-        <tr><td><code>/base [url]</code></td><td>Đổi hoặc xem endpoint hiện tại — không đổi provider giữa phiên.</td></tr>
-        <tr><td><code>/system [nội dung]</code></td><td>Đặt system prompt; không có nội dung thì xoá.</td></tr>
-        <tr><td><code>/save [tên]</code> / <code>/resume [tên]</code></td><td>Lưu phiên (bỏ tên để AI gợi ý) / mở phiên đã lưu (bỏ tên để chọn). <code>/save</code> từ chối tên đã tồn tại.</td></tr>
-        <tr><td><code>/reset</code>, <code>/new</code>, <code>/clear</code></td><td>Xoá ngữ cảnh (giữ system prompt) và bắt đầu session ID mới; <code>/clear</code> xoá cả màn hình.</td></tr>
-        <tr><td><code>/retry</code>, <code>/edit-last &lt;text&gt;</code></td><td>Chạy lại lượt user gần nhất / thay toàn bộ prompt đó. Từ chối nếu lượt đó đã có bất kỳ tool call nào (kể cả read-only).</td></tr>
-        <tr><td><code>/compact [N]</code></td><td>Giữ N lượt user gần nhất (mặc định 4), bỏ lượt cũ — không tạo summary, có thể mất yêu cầu cũ.</td></tr>
-        <tr><td><code>/context</code> / <code>/usage</code></td><td>Độ lớn hội thoại trong RAM / token usage do provider trả về (không ước tính chi phí).</td></tr>
-        <tr><td><code>/diff</code> / <code>/undo</code></td><td>Diff các thay đổi <code>write_file</code>/<code>edit_file</code> của lượt gần nhất / khôi phục (có xác nhận, snapshot chỉ trong RAM, budget 8 MiB/lượt).</td></tr>
-        <tr><td><code>/export json|md PATH</code> / <code>/delete TEN</code></td><td>Xuất hội thoại hiện tại ra file (create-only, <code>0600</code>) / xoá snapshot (phải nhập lại tên).</td></tr>
-        <tr><td><code>/root &lt;dir&gt;</code></td><td>Đổi tool root; xoá hội thoại hiện tại.</td></tr>
-        <tr><td><code>/shell on|off</code></td><td>Bật/tắt <code>run_command</code> cho phiên — quyền shell đầy đủ, không sandbox, không tự lưu sang phiên mới.</td></tr>
-        <tr><td><code>/stream on|off</code>, <code>/color on|off</code></td><td>Streaming và màu markdown.</td></tr>
-        <tr><td><code>/quit</code>, <code>/exit</code>, <code>/q</code></td><td>Thoát chat (in session ID để <code>--continue ID</code>).</td></tr>
-      </tbody>
-    </table>
-    <p><kbd>Tab</kbd> hoàn thành lệnh, <kbd>↑</kbd> gọi lại dòng đã nhập, <kbd>Ctrl</kbd>+<kbd>D</kbd> thoát khi dòng trống. Phiên tự lưu với ID riêng; <code>last.json</code> chỉ là checkpoint publish gần nhất nên khi nhiều phiên chạy song song, hãy dùng ID cụ thể với <code>--continue</code>. Ghi checkpoint và <code>/save</code> được serialize bằng <code>flock</code> trên <code>.history.lock</code>.</p>
-    <div class="note"><strong>Ví dụ:</strong> <code>dani-ai chat --deny-path 'private' --write-path 'src' --allow-domain docs.python.org</code> — chặn đọc/ghi <code>private</code>, chỉ cho ghi trong <code>src</code>, chỉ fetch đúng host đã khai báo.</div>
-    <div class="note"><strong>Private mode:</strong> <code>--no-history</code> không đọc/ghi readline history, không autosave, không checkpoint tool; <code>/save</code>, <code>/resume</code>, <code>/export</code>, <code>/delete</code> bị tắt. Đây <em>không</em> phải chế độ offline hay sandbox — provider vẫn nhận prompt, tool vẫn có thể ghi workspace.</div>
-  </div>
-</section>
-
-<section id="flags">
-  <div class="wrap">
-    <h2>Flags</h2>
-    <p class="sub">Tra cứu nhanh; chạy <code>dani-ai --help</code> để xem trợ giúp đầy đủ.</p>
-    <table>
-      <thead><tr><th>Flag</th><th>Ý nghĩa</th></tr></thead>
-      <tbody>
-        <tr><td><code>--chat</code></td><td>Buộc chế độ chat tương tác.</td></tr>
-        <tr><td><code>--api-key KEY</code> / <code>--api-base URL</code></td><td>Key và endpoint (ưu tiên cao nhất; bị từ chối khi dùng <code>--profile</code>).</td></tr>
-        <tr><td><code>--model NAME</code></td><td>Chọn model.</td></tr>
-        <tr><td><code>--profile NAME</code> / <code>--profiles-file PATH</code></td><td>Dùng provider profile trong <code>ai.profiles.json</code>.</td></tr>
-        <tr><td><code>--system TEXT</code> / <code>--system-file PATH</code></td><td>System prompt trực tiếp hoặc từ file.</td></tr>
-        <tr><td><code>--temperature N</code> / <code>--max-tokens N</code></td><td>Tham số gửi cho API (theo <code>token_parameter</code> của profile).</td></tr>
-        <tr><td><code>--timeout N</code></td><td>Budget tính từ lúc bắt đầu mỗi request, tính bằng giây.</td></tr>
-        <tr><td><code>--turn-timeout SECONDS</code></td><td>Budget cooperative cho một lượt (mặc định 300) — không phải hard deadline.</td></tr>
-        <tr><td><code>--stream</code> / <code>--no-stream</code> / <code>--stream-usage</code></td><td>Bật/tắt streaming; xin provider trả usage trong stream (<code>stream_options.include_usage</code>).</td></tr>
-        <tr><td><code>--no-color</code></td><td>Tắt màu; tự tắt khi pipe đầu ra (<code>NO_COLOR</code> cũng được tôn trọng).</td></tr>
-        <tr><td><code>--continue [NAME]</code> / <code>--trust-session</code></td><td>Nạp phiên đã lưu; bỏ qua kiểm tra project/provider khi đã xác minh nội dung.</td></tr>
-        <tr><td><code>--no-history</code></td><td>Không đọc/ghi history, không autosave, tắt <code>/save</code>, <code>/resume</code>, <code>/export</code>, <code>/delete</code>.</td></tr>
-        <tr><td><code>--no-tools</code> / <code>--no-custom-tools</code></td><td>Tắt mọi tool / chỉ bỏ custom tool.</td></tr>
-        <tr><td><code>--tool-root PATH</code></td><td>Gốc cho tool file, mặc định thư mục hiện tại.</td></tr>
-        <tr><td><code>--permissions ask|read-only|workspace-write</code></td><td>Chính sách xác nhận (mặc định <code>ask</code>).</td></tr>
-        <tr><td><code>--allow-shell</code> / <code>--yes-tools</code></td><td>Bật <code>run_command</code> / tự đồng ý prompt (không vượt blocklist hay read-only).</td></tr>
-        <tr><td><code>--block-tool NAME</code> / <code>--tool-blocklist PATH</code></td><td>Chặn theo tên/glob, lặp lại được; hoặc đọc danh sách từ file.</td></tr>
-        <tr><td><code>--tools-dir PATH</code></td><td>Thư mục manifest custom tools.</td></tr>
-        <tr><td><code>--deny-path GLOB</code> / <code>--write-path GLOB</code></td><td>Chặn đọc/ghi theo glob / giới hạn nơi được ghi.</td></tr>
-        <tr><td><code>--allow-domain HOST</code></td><td>Chỉ cho <code>fetch_url</code> tới host đã khai báo (kiểm cả redirect).</td></tr>
-        <tr><td><code>--include-ignored</code></td><td>Bỏ qua danh sách ignore mặc định và <code>.aiignore</code> (không bỏ qua path nhạy cảm).</td></tr>
-        <tr><td><code>--max-tool-calls N</code> / <code>--max-tool-output BYTES</code></td><td>Budget mỗi lượt user (mặc định 64 call, 1 MiB tool-result).</td></tr>
-        <tr><td><code>--http-retries N</code></td><td>Retry 429/502/503/504 trước khi đọc body (0..3, mặc định 0).</td></tr>
-        <tr><td><code>--show-config</code> / <code>--version</code> / <code>--help</code></td><td>In cấu hình đã resolve / phiên bản / trợ giúp rồi thoát.</td></tr>
-      </tbody>
-    </table>
-    <div class="note"><strong>Chế độ pipe:</strong> <code>cat file | dani-ai "tóm tắt"</code> đọc stdin (tối đa 2 MiB), không cần file tạm; request/session tối đa 32 MiB, answer tối đa 2 MiB — vượt sẽ báo lỗi chứ không lưu câu trả lời dở.</div>
   </div>
 </section>
 
@@ -620,14 +456,13 @@ make check-ai        <span class="c"># suite dani-ai, không cần X server hay 
     <h2>Bảo mật</h2>
     <p class="sub">Key của bạn, dữ liệu của bạn — kiểm tra quyền truy cập trước khi bật tool.</p>
     <ul class="tight">
-      <li>Đặt <code>chmod 600 ~/.config/daniwm/ai.key</code> (và <code>ai.profiles.json</code>); không commit key hay file lịch sử vào Git.</li>
-      <li>Nội dung chat, ảnh, kết quả tool đều gửi tới provider API đang cấu hình — ưu tiên HTTPS cho endpoint remote; redirect khác origin (kể cả HTTPS → HTTP) bị chặn để không lộ key.</li>
-      <li>Session/history ghi atomic với thư mục <code>0700</code>, file <code>0600</code>, nhưng là plaintext, không mã hoá. <code>--no-history</code> cho phiên không lưu history/autosave.</li>
-      <li>Export giữ nguyên system prompt, tool output và attachment — không scrub secrets; không in nội dung export ra terminal, bạn tự chọn nơi lưu.</li>
-      <li>Nội dung file, trang web, output lệnh có thể chứa prompt injection — coi là dữ liệu, không phải chỉ dẫn.</li>
-      <li><code>run_command</code> và custom tool <strong>không</strong> bị sandbox: có thể sửa/xoá file, truy cập mạng ngoài tool root. Không chạy bằng root; dùng <code>--no-tools</code> khi chỉ cần hỏi đáp.</li>
+      <li>Đặt <code>chmod 600 ~/.config/dani-ai/config.json</code>; không commit key hay file phiên chat vào Git.</li>
+      <li>Nội dung chat và kết quả tool đều gửi tới provider API đang cấu hình — dùng HTTPS cho endpoint remote; dani-ai không theo redirect để không lộ key.</li>
+      <li>Phiên chat lưu ở <code>~/.local/state/dani-ai/sessions/</code> (thư mục <code>0700</code>, file <code>0600</code>), plaintext, không mã hoá.</li>
+      <li>Nội dung file, trang web, output lệnh có thể chứa prompt injection — xem kỹ diff và lệnh trước khi bấm <kbd>y</kbd>.</li>
+      <li><code>bash</code> và custom tool <strong>không</strong> bị sandbox: chạy với quyền của bạn. Không chạy dani-ai bằng root.</li>
       <li>EWMH client message của daniwm là trust-based theo spec (pager/<code>wmctrl</code> cần vậy) — không kiểm tra sender.</li>
-      <li>Chỉ cài custom tool đã đọc mã nguồn; tránh <code>--yes-tools</code> với tool chưa tin cậy.</li>
+      <li>Chỉ cài custom tool đã đọc mã nguồn.</li>
     </ul>
   </div>
 </section>
@@ -635,27 +470,16 @@ make check-ai        <span class="c"># suite dani-ai, không cần X server hay 
 <section id="troubleshoot">
   <div class="wrap">
     <h2>Sự cố</h2>
-    <p class="sub">Bắt đầu với <code>dani-ai --show-config</code> để kiểm tra endpoint, model, tool root và nguồn cấu hình.</p>
     <h3><code>make</code> lỗi thiếu header</h3>
     <p>Cài đủ <code>libX11-devel libXinerama-devel libXrandr-devel libXft-devel</code>; <code>dani-comp</code> cần thêm Composite/Damage/Render/Fixes.</p>
     <h3>Không tìm thấy lệnh <code>dani-ai</code> / <code>daniwm</code></h3>
     <p>Kiểm tra symlink, quyền thực thi và thêm <code>~/.local/bin</code> vào <code>PATH</code>. Trong repo có thể chạy trực tiếp <code>./dani-ai --version</code>.</p>
-    <h3>Lỗi 401 / 403</h3>
-    <p>Kiểm tra dòng đầu của <code>ai.key</code>, hạn dùng key và quyền truy cập model. Khi dùng <code>--profile</code>, key chỉ lấy từ biến môi trường khai báo trong profile — không fallback sang <code>ai.key</code>.</p>
-    <h3>404 hoặc model không tồn tại</h3>
-    <p>Base URL thường kết thúc bằng <code>/v1</code> và không thêm <code>/chat/completions</code>. Chạy <code>dani-ai models</code> nếu provider hỗ trợ.</p>
-    <h3>API không hỗ trợ tools / streaming</h3>
-    <p>Thử <code>dani-ai --no-tools --no-stream "Xin chào"</code>, hoặc khai báo <code>capabilities</code> đúng trong profile. Stream lỗi/cụt (thiếu <code>[DONE]</code>) được báo lỗi và không lưu thành câu trả lời hoàn chỉnh.</p>
-    <h3>Session bị từ chối khi <code>--continue</code></h3>
-    <p>Session v2 lưu project root, API base và profile; resume khác project/provider/model sẽ bị chặn. Chỉ dùng <code>--trust-session</code> sau khi kiểm tra nội dung, và model vẫn phải khớp profile.</p>
-    <h3>Timeout hoặc 429</h3>
-    <p>Tăng <code>--timeout</code>, hoặc bật <code>--http-retries 1..3</code> khi provider trả 429/502/503/504. Trong chat, gõ <code>/retry</code> nếu lượt đó chưa có tool call.</p>
-    <h3>Không paste được ảnh</h3>
-    <p>Kiểm tra <code>xclip</code>/<code>wl-paste</code>, clipboard đang chứa ảnh (≤10 MiB), terminal hỗ trợ bracketed paste và model có vision. Với profile <code>vision:false</code>, ảnh bị từ chối cả khi resume.</p>
-    <h3>Tool không xuất hiện hoặc bị từ chối</h3>
-    <p>Kiểm tra <code>--no-tools</code>, blocklist, <code>--permissions read-only</code> và thư mục manifest; manifest lỗi được ghi trong <code>--show-config</code>. Nếu không có TTY, prompt xác nhận bị coi là từ chối. Kiểm tra cả <code>--deny-path</code>/<code>--write-path</code> nếu file bị chặn.</p>
-    <h3><code>/undo</code> bị từ chối</h3>
-    <p>Undo chỉ chạy khi file còn đúng trạng thái AI để lại và lượt đó không có shell/custom tool; nếu bạn đã sửa file sau đó, hãy khôi phục bằng Git/backup.</p>
+    <h3>dani-ai: lỗi 401 / 403</h3>
+    <p>Kiểm tra <code>api_key</code> trong <code>~/.config/dani-ai/config.json</code>. Env <code>DANI_AI_API_KEY</code> có thể đang ghi đè file.</p>
+    <h3>dani-ai: 404 hoặc model không tồn tại</h3>
+    <p>Base URL thường kết thúc bằng <code>/v1</code> và không thêm <code>/chat/completions</code>. Gõ <code>/model</code> trong REPL để xem danh sách model.</p>
+    <h3>dani-ai: provider báo lỗi tham số</h3>
+    <p>Một số model cần <code>max_completion_tokens</code> thay cho <code>max_tokens</code>. Đặt đúng tên trong <code>extra</code> của config.</p>
   </div>
 </section>
 </main>
