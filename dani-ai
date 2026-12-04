@@ -42,7 +42,48 @@ SECRET_ENV = ("DANI_AI_API_KEY",)
 # Commands that can run other commands: "always" approves only the exact command.
 WRAPPERS = {"env", "xargs", "find", "sh", "bash", "zsh", "dash", "sudo", "doas", "nice", "nohup",
             "timeout", "exec", "eval", "command", "watch", "python", "python3", "perl", "ruby",
-            "node", "awk", "sed", "ssh"}
+            "node", "awk", "sed", "ssh", "time", "su", "pkexec", "busybox", "setsid", "flock",
+            "parallel", "strace", "chroot", "ionice", "stdbuf", "script", "unbuffer"}
+
+
+def bash_policy(cfg):
+    """Read the optional "bash" policy from config: include or exclude list."""
+    policy = cfg.get("bash")
+    if policy is None:
+        return None
+    if (not isinstance(policy, dict) or policy.get("mode") not in ("include", "exclude")
+            or not isinstance(policy.get("commands"), list)
+            or not all(isinstance(c, str) and c.split() for c in policy["commands"])):
+        raise AIError('config "bash" must be {"mode": "include" or "exclude", "commands": ["cmd", ...]}')
+    return {"mode": policy["mode"], "rules": [c.split() for c in policy["commands"]]}
+
+
+def bash_words(part):
+    """Words of one simple command, without quotes, backslashes and VAR=x prefixes."""
+    words = [re.sub(r"[\"'\\]", "", w) for w in part.split()]
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=\S*", words[0]):
+        words.pop(0)
+    if words:
+        words[0] = os.path.basename(words[0])
+    return words
+
+
+def policy_allows(policy, cmd):
+    """True when the bash policy lets cmd run without asking."""
+    if not policy or re.search(r"\$\(|`|[<>]\(", cmd):
+        return False
+    parts = [p for p in re.split(r"&&|\|\||[;|&\n]", cmd) if p.strip()]
+    if not parts:
+        return False
+    for part in parts:
+        words = bash_words(part)
+        if not words or words[0] in WRAPPERS or (words[0] == "git" and len(words) > 1
+                                                 and words[1].startswith("-")):
+            return False
+        listed = any(words[:len(rule)] == rule for rule in policy["rules"])
+        if listed != (policy["mode"] == "include"):
+            return False
+    return True
 
 BASE_PROMPT = """You are dani-ai, a coding agent in the user's terminal on Linux.
 You help with software tasks: you read and change files and run commands in the working directory.
@@ -755,8 +796,9 @@ def run_custom(t, a):
 # ---------------------------------------------------------------- permissions
 
 class Perms:
-    def __init__(self, yolo):
+    def __init__(self, yolo, policy=None):
         self.yolo = yolo
+        self.policy = policy
         self.auto = False
         self.always = set()
 
@@ -778,6 +820,8 @@ class Perms:
             return True
         key, label = self.key(name, a)
         if not outside and (self.auto or key in self.always):
+            return True
+        if name == "bash" and policy_allows(self.policy, str(a.get("command", ""))):
             return True
         if outside:
             warn("    this path is outside the working directory")
@@ -1184,7 +1228,7 @@ def load_config(args):
         raise AIError("no API key. Create %s (chmod 600):\n"
                       '  {"api_key": "sk-...", "base": "%s", "model": "%s"}\n'
                       "or set DANI_AI_API_KEY." % (f, DEFAULT_BASE, DEFAULT_MODEL))
-    return API(base, key, model, cfg.get("extra") or {})
+    return API(base, key, model, cfg.get("extra") or {}), bash_policy(cfg)
 
 
 def main(argv=None):
@@ -1201,7 +1245,8 @@ def main(argv=None):
     UI.color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
 
     try:
-        agent = Agent(load_config(args), Perms(args.yolo), CONFIG_DIR / "tools")
+        api, policy = load_config(args)
+        agent = Agent(api, Perms(args.yolo, policy), CONFIG_DIR / "tools")
     except AIError as e:
         warn(str(e))
         if not args.prompt and sys.stdin.isatty():

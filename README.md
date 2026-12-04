@@ -594,6 +594,22 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 - `/auto` bat/tat tu dong dong y. Ghi file ngoai thu muc lam viec van hoi.
   `--yolo` khong hoi gi ca.
 - Khong co sandbox: `bash` va custom tool chay voi quyen cua ban.
+
+Danh sach lenh `bash` (tuy chon) trong `config.json`:
+
+```json
+"bash": {"mode": "exclude", "commands": ["rm", "sudo", "git push"]}
+"bash": {"mode": "include", "commands": ["make", "git status", "ls"]}
+```
+
+- `exclude`: moi lenh chay khong can hoi, tru lenh trong danh sach (van hoi).
+- `include`: chi lenh trong danh sach chay khong can hoi, lenh khac van hoi.
+- Mot muc khop cac chu dau: `git status` khop `git status -s`, khong khop `git push`.
+  `/bin/rm`, `\rm`, `"rm"` va `FOO=1 rm` deu khop `rm`.
+- Lenh ghep (`&&`, `||`, `;`, `|`, `&`) duoc tach va kiem tra tung phan.
+- Luon hoi: lenh co `$(...)`, backtick, `<(...)`, hoac bat dau bang lenh co the
+  chay lenh khac (`sh`, `bash`, `eval`, `xargs`, `find`, `env`, `sudo`, `python`...).
+- Day khong phai sandbox: `exclude` van co the bi lach qua (vi du qua mot script).
 - `grep` dung `rg` neu co (nhanh, theo `.gitignore`), khong thi dung Python.
 - `bash`: timeout 120 s (toi da 600 s), output dai bi cat giua.
   Khi het gio hoac Ctrl+C, ca process group bi kill.

@@ -291,6 +291,17 @@ dani-ai --yolo                <span class="c"># không hỏi xác nhận (cẩn 
       <li><code>/auto</code> bật/tắt tự động đồng ý; ghi file ngoài thư mục làm việc vẫn hỏi. <code>--yolo</code> không hỏi gì cả.</li>
       <li><code>bash</code>: timeout 120 s (tối đa 600 s), output dài bị cắt giữa.</li>
     </ul>
+    <h3>Danh sách lệnh bash</h3>
+    <p>Tuỳ chọn trong <code>config.json</code>:</p>
+<pre><code>"bash": {"mode": "exclude", "commands": ["rm", "sudo", "git push"]}
+"bash": {"mode": "include", "commands": ["make", "git status", "ls"]}</code></pre>
+    <ul class="tight">
+      <li><code>exclude</code>: mọi lệnh chạy không cần hỏi, trừ lệnh trong danh sách (vẫn hỏi).</li>
+      <li><code>include</code>: chỉ lệnh trong danh sách chạy không cần hỏi, lệnh khác vẫn hỏi.</li>
+      <li>Một mục khớp các chữ đầu: <code>git status</code> khớp <code>git status -s</code>, không khớp <code>git push</code>. Lệnh ghép (<code>&amp;&amp;</code>, <code>;</code>, <code>|</code>) được kiểm tra từng phần.</li>
+      <li>Luôn hỏi: lệnh có <code>$(...)</code>, backtick, hoặc bắt đầu bằng <code>sh</code>, <code>bash</code>, <code>eval</code>, <code>xargs</code>, <code>find</code>, <code>env</code>, <code>sudo</code>, <code>python</code>…</li>
+      <li>Đây không phải sandbox: <code>exclude</code> vẫn có thể bị lách qua, ví dụ qua một script.</li>
+    </ul>
   </div>
 </section>
 

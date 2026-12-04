@@ -102,6 +102,8 @@ class H(BaseHTTPRequestHandler):
         if "EDIT2" in user:
             return self.stream(call("edit_file", {"path": "dup.txt", "old_text": "x", "new_text": "y"}),
                                "tool_calls")
+        if "LSBASH" in user:
+            return self.stream(call("bash", {"command": "ls notes.txt"}), "tool_calls")
         if "BASH" in user:
             return self.stream(call("bash", {"command": "echo $((6*7))"}), "tool_calls")
         if "CUSTOM" in user:
@@ -179,6 +181,17 @@ for b in python3 setsid; do ln -sf "$(command -v $b)" "$TMP/bin/$b"; done
 out=$(PATH="$TMP/bin" run "GREP it")
 check "grep works without rg" 'echo "$out" | grep -q "notes.txt:2:needle here" && echo "$out" | grep -q "sub/deep.txt:1:needle deep" && ! echo "$out" | grep -q skip.txt' "$out"
 
+echo '{"bash": {"mode": "exclude", "commands": ["rm"]}}' > "$TMP/cfg/dani-ai/config.json"
+out=$(run "LSBASH")
+check "exclude policy runs other commands without asking" 'echo "$out" | grep -q "TOOL_RESULT: notes.txt"' "$out"
+echo '{"bash": {"mode": "include", "commands": ["make"]}}' > "$TMP/cfg/dani-ai/config.json"
+out=$(run "LSBASH")
+check "include policy asks for unlisted commands" 'echo "$out" | grep -q "no terminal" && ! echo "$out" | grep -q TOOL_RESULT' "$out"
+echo '{"bash": {"mode": "maybe", "commands": []}}' > "$TMP/cfg/dani-ai/config.json"
+out=$(run "LSBASH"); code=$?
+check "bad bash policy is a config error" '[ $code -eq 1 ] && grep -q "config \"bash\" must be" "$TMP/err"' "$(cat "$TMP/err")"
+rm -f "$TMP/cfg/dani-ai/config.json"
+
 out=$(run "NOINDEX calls")
 check "tool calls without index stay separate" 'echo "$out" | grep -q "● read_file notes.txt" && echo "$out" | grep -q "● glob \*.txt"' "$out"
 
@@ -211,6 +224,17 @@ checks = [
     key("bash", {"command": "git -c x=y log"})[0] == "bash:git -c x=y log",
     key("bash", {"command": "ls; rm x"})[0] == "bash:ls; rm x",
 ]
+ex = m.bash_policy({"bash": {"mode": "exclude", "commands": ["rm", "git push"]}})
+inc = m.bash_policy({"bash": {"mode": "include", "commands": ["make", "git status"]}})
+checks += [
+    m.policy_allows(ex, "make && ls | wc -l"),
+    not m.policy_allows(ex, "ls && /bin/rm x"),
+    not m.policy_allows(ex, "sh -c 'rm x'"),
+    not m.policy_allows(ex, "echo $(rm x)"),
+    m.policy_allows(inc, "git status -s"),
+    not m.policy_allows(inc, "git push"),
+    not m.policy_allows(inc, "make; rm x"),
+]
 # A non-ASCII key must not approve: only an exact y/n/a counts.
 pid, fd = pty.fork()
 if pid == 0:
@@ -228,7 +252,7 @@ print("UNIT", checks)
 EOF2
 )
 rm -rf "$ROOT/__pycache__"
-check "bash always-key rules, non-ASCII key does not approve" 'echo "$out" | grep -q "UNIT \[True, True, True, True, True, True\]"' "$out"
+check "bash key and policy rules, non-ASCII key does not approve" 'echo "$out" | grep -q "UNIT \[True\(, True\)*\]$"' "$out"
 
 out=$(run "BADSHAPE"); code=$?
 check "bad stream data is an error, not a crash" '[ $code -eq 1 ] && grep -q "bad data from API" "$TMP/err" && ! grep -q Traceback "$TMP/err"' "$(cat "$TMP/err")"
