@@ -22,9 +22,9 @@ desktop_click = dani-run --fav           # bấm phải vào desktop trống; b�
 # `bind =` thay TOÀN BỘ phím mặc định; `bind+` = thêm vào, giữ nguyên.
 bind+ = mod+a:exec dani-run --fav
 bind+ = mod+Shift+p:exec dani-run --power
-# AI chat (dani-ai, BYOK): mo terminal tro chuyen. Key dani-ai doc tu
-# ~/.config/daniwm/ai.system, API key qua DANI_AI_API_KEY.
-bind+ = mod+Shift+a:exec alacritty -e dani-ai chat
+# AI agent (dani-ai, BYOK): mo terminal agent. Key/model doc tu
+# ~/.config/dani-ai/config.json. Mo o $HOME: go /cd DIR de chon du an.
+bind+ = mod+Shift+a:exec alacritty -e dani-ai
 # Start DDEV (wcvdev)
 bind+ = mod+Shift+d:exec alacritty -e bash -c 'cd $HOME/Projects/wcvdev && ddev start; read -rp "Enter to close..."'
 # mod+d (menu) đã có ở list bên dưới, không cần thêm.

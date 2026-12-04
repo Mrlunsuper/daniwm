@@ -529,573 +529,111 @@ combo is already taken by one of your binds.
 Reload keeps live per-workspace `mfact`/`nmaster` (config values are startup
 defaults); shrinking `workspaces` folds extra workspaces into the last one.
 
-## AI chat (`dani-ai`, BYOK, Python stdlib)
+## AI agent (`dani-ai`, BYOK, Python stdlib)
+
+Agent code nho trong terminal, dung API OpenAI-compatible (OpenAI, DeepSeek,
+OpenRouter, local server...). Agent doc/sua file va chay lenh trong thu muc
+hien tai. Mot file Python, khong can cai them gi.
 
 ```sh
-dani-ai "cau hoi"        # hoi nhanh (stream mac dinh)
-dani-ai chat             # REPL: /reset /system /model /base /stream /color /quit
-dani-ai chat --continue [ten]  # mo lai chat cu (ID rieng; last = checkpoint moi nhat)
-dani-ai models           # list model tu API (/model de chon so trong chat)
-dani-ai history          # list chat da luu (/save [ten] trong chat)
+dani-ai                  # mo agent trong thu muc hien tai
+dani-ai "cau hoi"        # hoi mot lan roi thoat
+cat log | dani-ai "tom tat"   # stdin duoc them vao prompt
+dani-ai -c               # mo lai phien gan nhat cua thu muc nay
+dani-ai -m MODEL         # doi model cho lan chay nay
+dani-ai --yolo           # khong hoi xac nhan (can than)
 ```
 
-Key: `--api-key` > `DANI_AI_API_KEY` > `OPENAI_API_KEY` > `DEEPSEEK_API_KEY` >
-`~/.config/daniwm/ai.key` (3 dong: key, base, model). System: `--system` >
-`--system-file` > `~/.config/daniwm/ai.system`. Markdown render mau khi chay
-trong terminal, giu text tho khi pipe (`--no-color` de tat). Phim tat:
-`Super+Shift+a`. Test: `./test/test-ai.sh` (bao gom regression bao mat/loi,
-khong can API key that).
+Phim tat: `Super+Shift+a` mo agent o `$HOME`. Go `/cd DIR` de chon du an.
 
-### Paste anh / text trong chat
+### Cau hinh
 
-Nhan **Ctrl+V** de doc clipboard truc tiep (khong can sua terminal):
-- Anh PNG/JPEG/WebP/GIF: hien `[Ảnh 1]`, co the paste nhieu anh, go cau hoi roi Enter de gui.
-- Text: chen vao vi tri con tro. Xoa marker anh truoc Enter de bo dinh kem.
-- Can GNU readline va `xclip` (X11) hoac `wl-paste` (Wayland); moi anh toi da 10 MiB.
-- Model/API phai ho tro vision va OpenAI-compatible `image_url`.
-- Anh duoc gui toi provider khi Enter va luu trong session (base64, file quyen 0600).
-  Ctrl+Shift+V van la paste text cua terminal, khong phai phim paste anh.
-  GNU readline bat bracketed paste: text nhieu dong (ke ca newline cuoi)
-  duoc chen de xem/sua, khong tu gui; nhan Enter sau khi paste de gui.
-  Can terminal ho tro bracketed paste; terminal khong ho tro van co the
-  coi newline trong clipboard la Enter.
-
-### Provider profiles va capabilities
-
-Profile la opt-in; khong dung `--profile` thi key/base/model van resolve nhu cu.
-Tao `~/.config/daniwm/ai.profiles.json` (nen chmod 600):
+Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 
 ```json
 {
-  "version": 1,
-  "profiles": {
-    "openai-mini": {
-      "base": "https://api.openai.com/v1",
-      "model": "gpt-4o-mini",
-      "key_env": "OPENAI_API_KEY",
-      "capabilities": {
-        "tools": true,
-        "vision": true,
-        "stream": true,
-        "token_parameter": "max_completion_tokens"
-      }
-    }
-  }
+  "api_key": "sk-...",
+  "base": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "extra": {"temperature": 0.2}
 }
 ```
 
-```sh
-export OPENAI_API_KEY='...'
-dani-ai --profile openai-mini --show-config
-dani-ai --profile openai-mini chat
-# File khac: --profile NAME --profiles-file /path/to/profiles.json
-```
+- `extra` duoc gop vao moi request (vi du `max_tokens`,
+  `max_completion_tokens`, `temperature`). Dung khi provider can tham so rieng.
+- Env ghi de file: `DANI_AI_API_KEY`, `DANI_AI_API_BASE`, `DANI_AI_MODEL`.
+  Flag `-m`/`--base` ghi de env.
+- Can file config vi WM mo terminal khong co env cua shell.
+- `~/.config/dani-ai/system.md`: huong dan rieng cua ban, them sau prompt
+  co san (mau: `ai.system.example`).
+- `AGENTS.md` o thu muc lam viec: quy tac rieng cua du an, cung duoc them vao.
+- File cu `~/.config/daniwm/ai.*` khong con duoc doc. Ban co the xoa tay.
 
-- Profile pin endpoint, model va bien moi truong chua key; khong fallback sang
-  key env/ai.key khac. Khong luu key trong JSON. `--api-base`/`--api-key` bi
-  tu choi khi dung profile; `--model` chi chap nhan neu trung model profile.
-- Capabilities khai bao thu cong theo provider/model, khong tu probe:
-  `tools:false` tat runner, `stream:false` chon nonstream; `vision:false`
-  tu choi gui image ke ca anh trong session resume. Token parameter la
-  `max_tokens`, `max_completion_tokens`, hoac `null` (khong ho tro flag
-  `--max-tokens`). Ca stream/nonstream dung cung mapping.
-- `/model` bi khoa trong profile; khoi dong lai voi profile khac de doi model.
-  Session context co profile name/model/capabilities (khong co key); mismatch
-  can `--trust-session`, nhung model van phai khop profile.
-- API request bi rang buoc trong base profile; redirect khac origin van bi
-  chan. Remote HTTP canh bao vi khong ma hoa key/conversation; nen dung HTTPS.
-  File profile la cau hinh tin cay: nguoi sua file nay co the doi noi nhan key.
-- Chua co auto-discovery hay doi profile giua REPL; retry/backoff la opt-in
-  qua `--http-retries` (xem ben duoi). Capability
-  khong dam bao provider that su tuan thu schema; loi API van duoc bao nhu cu.
+### Trong REPL
 
-### Session ID va nhieu phien cung luc
+- Enter de gui. Paste nhieu dong duoc giu nguyen (bracketed paste). Cuoi dong
+  go `\` de xuong dong. `/edit` mo `$EDITOR` de viet prompt dai.
+- Ctrl+C khi model dang tra loi hoac lenh dang chay: huy luot do, khong thoat.
+  Ctrl+D hoac `/quit` de thoat.
+- Lenh: `/model` (chon tu danh sach API, hoac `/model TEN`), `/cd DIR`,
+  `/clear`, `/resume`, `/auto`, `/edit`, `/help`.
 
-- Moi REPL/co che tool checkpoint dung `session-<uuid>.json` rieng. Resume
-  tao nhanh ID moi, khong sua session nguon; `/new`, `/reset`, `/clear` va doi
-  tool root cung bat dau ID moi. ID duoc in khi thoat, dung voi `--continue ID`.
-- `last.json` la ban sao checkpoint vua duoc publish gan nhat, khong phai ID
-  co dinh cua mot REPL. Khi nhieu phien chay, `--continue` co the mo phien khac;
-  dung ID cu the de chon dung hoi thoai. Khong tu gop conversation.
-- Ghi checkpoint/last va `/save` duoc serialize bang `flock` tren
-  `.history.lock`; lock tu nha khi process thoat/crash. `/save` tu choi ten
-  da ton tai thay vi ghi de. Readline merge chi cac entry moi cua moi REPL
-  voi history tren dia, giu toi da 200 entry.
-- Lock la advisory cho cac process dani-ai hop tac tren filesystem ho tro
-  `flock` (Linux/local filesystem); khong bao ve truoc chuong trinh sua file
-  ben ngoai. Hai file ID/last khong phai mot transaction crash-atomic:
-  neu publish last loi, ban theo ID van con. Chua co retention/cleanup tu dong.
+### Tools va xac nhan
 
-### Retry/edit-last an toan (REPL)
+| Tool | Hoi xac nhan? |
+|---|---|
+| `read_file`, `glob`, `grep` | Khong |
+| `write_file`, `edit_file` | Co, hien diff mau truoc |
+| `bash` | Co |
+| custom tool | Chi khi manifest co `"confirm": true` |
 
-```text
-/retry
-/edit-last Prompt moi thay the toan bo prompt gan nhat
-```
+- Phim tra loi: `y` dong y, `n` tu choi, `a` luon dong y trong phien nay.
+  Voi `bash`, `a` ap dung cho lenh dau tien (vi du moi lenh `make ...`).
+  Lenh co `;`, `&`, `|`, `$`, `>`... chi duoc nho dung nguyen lenh do.
+- Tu choi mot tool se dung luot, de ban noi cho agent biet phai lam gi.
+- `/auto` bat/tat tu dong dong y. Ghi file ngoai thu muc lam viec van hoi.
+  `--yolo` khong hoi gi ca.
+- Khong co sandbox: `bash` va custom tool chay voi quyen cua ban.
+- `grep` dung `rg` neu co (nhanh, theo `.gitignore`), khong thi dung Python.
+- `bash`: timeout 120 s (toi da 600 s), output dai bi cat giua.
+  Khi het gio hoac Ctrl+C, ca process group bi kill.
 
-- `/retry` chay lai user turn gan nhat, bo cau tra loi cu; giu nguyen prompt
-  va attachments. `/edit-last <text>` thay **toan bo** prompt, bo attachments
-  cu, khong ho tro multiline/editor trong lenh nay. Cac luot truoc van giu.
-- Tu choi neu turn do co bat ky tool call/result nao, ke ca read-only,
-  failed/pending tool. Khong replay mutation/shell/custom, khong undo file.
-  Hay gui prompt moi dua tren journal neu tool da chay. Tool execution cua
-  request moi van theo permission/budget nhu binh thuong.
-- Loi/huy request chua co tool: prompt bi rut khoi conversation nhu truoc,
-  nhung giu RAM de `/retry` hoac `/edit-last` ngay sau do. Prompt loi nay
-  khong persist qua restart; prompt moi hoac slash-command khac se bo cache.
-- Truoc replay, checkpoint ban goc theo ID va tao nhanh moi voi prompt du
-  kien; loi checkpoint khong doi conversation RAM hay goi provider. Loi API
-  van giu prompt de thu lai, khong tu retry tool. Phien private chi thay RAM,
-  khong co backup. Usage van cong don trong process, provider co the tinh phi
-  cho moi lan request (ke ca request truoc do loi).
-- `/retry` khong tham so; `/edit-last` can text khong rong. Khong chon turn
-  tuy y, khong resume token stream, khong import prompt da mat sau restart.
+### Custom tools
 
-### Session export/delete (local, khong can API key)
-
-```sh
-dani-ai history                                      # xem ten snapshot
-dani-ai history export TEN json ~/chat-backup.json   # JSON giu metadata/messages
-dani-ai history export TEN md ~/chat-backup.md       # Markdown de doc/luu tru
-dani-ai history delete TEN CONFIRM                  # xoa dung snapshot TEN
-```
-
-- TEN la stem khong co `.json`, chi gom chu/so/`_`/`-`; co the dung `last`,
-  ten `/save` hoac `session-<uuid>`. Sai cu phap/khong co `CONFIRM` khong xoa.
-- Trong REPL: `/export json|md PATH` xuat **conversation hien tai trong RAM**,
-  khong can `/save` hay goi model; PATH la phan con lai cua dong, ho tro space
-  va `~` (khong them shell quotes). `/delete TEN` yeu cau nhap lai TEN de xac nhan.
-- Export create-only, atomic publish, mode `0600`; parent phai ton tai va
-  khong bi chmod. Tu choi ghi de file/symlink. JSON giu nguyen fields cua
-  snapshot; Markdown giu message JSON trong indented blocks (gom tool calls,
-  results va image payload), khong phai dinh dang import rieng.
-- **Export chua du lieu rieng tu**: system prompt, context root/provider,
-  toan bo tool output va attachments; khong scrub secrets. Khong in noi dung
-  export ra terminal; user tu chon noi luu. Khong export stdout/overwrite.
-- Delete chi unlink mot snapshot duoi history lock, tu choi symlink,
-  hardlink/non-regular va JSON khong co messages list. Khong xoa alias/`last`
-  theo session_id, exports, readline history hay workspace. Khong secure erase.
-  Session dang chay van giu RAM va co the tao lai ID/last o checkpoint tiep;
-  thoat cac phien truoc neu muon cleanup. Chua bulk delete/retention/undo-delete.
-- `--no-history` chan export/delete, ke ca CLI local. Cac lenh CLI nay chay
-  truoc provider/key/tool configuration, khong goi network hay model.
-
-### Private mode va local history
-
-- `dani-ai chat --no-history`: khong doc/ghi readline history, khong autosave,
-  khong ghi tool checkpoint; `/save`, `/resume`, `/export`, `/delete` bi tat, khong dung chung
-  `--continue`. Single-shot cung ton trong flag nay.
-- Tool call/result van giu trong bo nho khi loi, nhung crash/kill se khong co
-  journal tren dia de phuc hoi. Day KHONG phai che do offline hay sandbox:
-  provider van nhan prompt, tool van co the ghi workspace theo permission policy,
-  terminal/shell ben ngoai CLI van co the luu log.
-- Slash-command (ke ca `/system`) khong them vao readline history moi; history
-  cu khong duoc tu dong scrub. Session binh thuong van luu system prompt.
-- `dani-ai history` la lenh local, khong can API key. Khi co `--no-history`,
-  lenh khong doc session ma chi thong bao history da tat.
-
-### Path/domain policy (builtin tools)
-
-```sh
-dani-ai chat --deny-path 'private' --deny-path '*backup*' \
-  --write-path 'src' --write-path 'src/*' --allow-domain docs.python.org
-```
-
-- Cac flag lap lai duoc. `--deny-path GLOB` chan doc/ghi va an entry khoi
-  list/find/search; ap dung ca khi `--include-ignored` hoac `--yes-tools`.
-  Deny co uu tien cao hon write allowlist va blocklist/preset van giu nguyen.
-- Glob la Python fnmatch case-sensitive tren path root-relative da normalize;
-  `*` co the match ca `/`, khong phai gitignore. Ancestor bi deny thi ca cay
-  con bi deny. Vi du `private` chan root/private va con, `*backup*` match
-  path co chu backup. Khong nhan path tuyet doi hoac thanh phan `..`.
-- Khi co `--write-path`, write/edit/mkdir chi duoc ghi path match mot glob.
-  `make_directory` kiem tra tung parent vi co the tu tao parent; vi du cho
-  phep `src` va `src/*` de tao thu muc con. Khong co flag thi giu policy cu.
-- `--allow-domain HOST` la exact hostname (IDNA/case normalized), khong scheme,
-  port hay wildcard; khong tu cho phep subdomain. Kiem tra truoc DNS o URL
-  dau va MOI redirect. Khong co flag thi van cho phep public web theo SSRF checks.
-- Preset `ask` hoi mot lan cho moi web origin (scheme/host/port) trong session,
-  ke ca origin moi qua redirect. Tu choi thi dung fetch; approval xoa khi new,
-  reset, clear, resume hoac doi root. `--yes-tools` bo prompt, khong vuot allowlist.
-- Day KHONG phai sandbox/DLP: shell/custom process co the truy cap file/network
-  ngoai policy. `git_status` la metadata cua repo, khong loc path theo deny;
-  block bang `--block-tool git_status` neu can. Noi dung da co trong RAM/session
-  khong duoc scrub khi them deny. Cac flag nay khong gioi han API provider endpoint.
-
-### Diff/undo cua luot gan nhat
-
-- `/diff` hien diff tong hop cac builtin `write_file`/`edit_file` trong luot
-  user gan nhat, toi da 64000 ky tu hien thi; khong goi Git hay provider.
-- `/undo` hien preview va hoi confirm (hoac auto-approve voi `--yes-tools`).
-  Khoi phuc noi dung/mode cu, xoa file moi do AI tao; khong reset repo, khong
-  xoa thu muc mkdir. Them thong bao vao conversation de model doc lai file.
-- Snapshot chi trong RAM, budget 8 MiB/luot; vuot budget thi tu choi file
-  mutation tiep theo. Luot user moi/new/reset/clear/resume/doi root xoa snapshot
-  cu. Khong co undo qua restart hoac single-shot CLI; private mode khong persist.
-- Undo preflight moi file: content va identity (inode/timestamps/size/mode/link)
-  phai khop trang thai AI de lai, khong symlink/hardlink. User da sua file thi
-  tu choi ca preflight, khong ghi de. Van tuan thu deny/write-path/read-only va
-  tool blocklist. Neu phat hien edit chen giua hoac shell/custom chay trong
-  luot thi tu choi undo vi khong theo doi day du side effects.
-- Khong phai filesystem transaction/sandbox: publish undo tung file, loi I/O
-  giua chung co the khoi phuc mot phan; conversation ghi ro cac file da restore.
-  Check lai truoc publish nhung van co cua so race voi writer ben ngoai; tranh
-  sua dong thoi luc undo. Khong cam ket bao ve truoc concurrent hostile writer.
-
-### Scan cursor/pagination
-
-- `find_files` / `search_files` tra `next_cursor`. Neu khac null, goi lai cung
-  tool/path/pattern (hoac query) va them `cursor: "..."` de tiep tuc. Moi trang
-  toi da 2000 entries scan, 100 matches, 16000 ky tu result; trang rong van co
-  the co cursor neu scan nhieu entries khong match. `scanned/skipped/ignored`
-  la counts cua trang hien tai, khong phai tong toan cay.
-- Cursor opaque, single-use, process-only; toi da 4 scan dang do, idle TTL 120s
-  (cleanup khi goi scan tiep). Scan thu 5 evict scan cu nhat. Reset/new/clear,
-  resume/doi root va thoat REPL dong cursors. Param/root/deny/ignore thay doi
-  thi cursor khong con hop le; bat dau scan moi. Khong persist fd/cursor.
-- DFS giu directory/file descriptors no-follow de tiep tuc thay vi scan lai
-  tu dau; toi da depth 32. `depth_limited` bao nhanh bi bo qua (khong the
-  tiep tuc bang cursor); search bo file >64 KiB/binary. Dong match qua dai
-  duoc clip va dem trong `clipped`, tranh mot dong chan tien trinh phan trang.
-- Khong phai snapshot: filesystem thay doi giua trang co the thieu/thua/stale
-  ket qua, directory dang mo co the da duoc rename. Thu tu theo filesystem,
-  khong sort toan cay; quet lai neu can ket qua nhat quan sau khi sua file.
-
-### Context va budget tool
-
-- `/context` hien so message, tool result va do lon JSON UTF-8 cua hoi thoai.
-  Day KHONG phai token usage/chi phi provider; khong tu compact.
-- `/usage` hien `prompt_tokens`, `completion_tokens`, `total_tokens` do provider
-  thuc su tra ve, tong cac response trong process hien tai va response gan nhat.
-  Bao coverage tung truong; thieu counts la unavailable, khong coi la 0. Tool
-  rounds va request dat ten `/save` cung duoc tinh. Khong uoc tinh token/cost,
-  khong persist usage qua resume; request loi/stream do dang van co the bi tinh phi.
-- Stream chi ghi nhan usage neu provider gui. `--stream-usage` opt-in gui
-  `stream_options: {"include_usage": true}`; chi bat neu provider ho tro, khong
-  tu retry/fallback khi server tu choi option. Nonstream khong can flag nay.
-- `/compact [N]` giu N luot user gan nhat (mac dinh 4), giu system prompt va
-  toan bo tool call/result trong cac luot do. Bo tron luot cu, KHONG tao summary
-  va khong goi provider. Co the mat yeu cau/quyet dinh cu; chon N co chu dich.
-  Binh thuong checkpoint ban goc theo ID, tao ID nhanh moi cho context gon;
-  lenh in ID goc de resume. Neu checkpoint loi thi giu nguyen context trong RAM.
-  Private mode chi rut gon trong RAM, khong co backup cac luot da bo.
-- Moi luot user mac dinh toi da **64 tool calls** va **1 MiB tool-result UTF-8**;
-  doi bang `--max-tool-calls N` / `--max-tool-output BYTES` (so duong).
-  Batch vuot call budget se khong duoc chay. Output chi biet sau khi tool chay:
-  neu vuot budget, ghi lai tool DA chay, dung cac call con lai va khong tu retry.
-  Khong rollback file. Call/output budgets tach biet voi cooperative `--turn-timeout`.
-
-### Turn deadline va retry opt-in
-
-- `--turn-timeout SECONDS` (mac dinh 300, so duong huu han) la cooperative
-  budget chung cho mot luot: cac API/tool rounds, retry sleeps va thoi gian
-  cho approval. Request body, web va subprocess dung budget con lai; qua han
-  thi khong bat dau tool/request tiep theo. Tool da chay khong rollback/replay.
-- Day KHONG phai hard wall-clock deadline: DNS/connect/response headers,
-  filesystem I/O, history lock va approval prompt co the giu process qua han;
-  gate kiem tra khi control quay lai. Checkpoint van duoc ghi sau deadline de
-  giu journal. Khong tu kill process giua filesystem mutation.
-- `--http-retries N` (0..3, mac dinh **0**) chi retry API HTTP
-  429/502/503/504 truoc khi body duoc doc. Backoff 1/2/4s hoac Retry-After
-  (giay nguyen/HTTP-date); neu delay khong vua request/turn budget thi dung.
-- Khong retry transport error, response body loi, JSON loi hay partial stream;
-  khong retry tool/custom/web va khong replay mutation. Sau tool, chi request
-  provider tiep theo co the retry voi cung context. Provider co the van tinh
-  phi cho POST retry; bat flag la chap nhan rui ro duplicate provider work.
-
-### Gioi han transport va test AI
-
-- API JSON/stream toi da 16 MiB; moi dong SSE toi da 1 MiB, toi da 100.000 dong;
-  noi dung answer toi da 2.097.152 ky tu. Request/session toi da 32 MiB;
-  stdin toi da 2.097.152 ky tu. Vuot budget se bao loi, khong luu partial answer.
-- `--timeout` la budget tinh tu luc bat dau request; vong doc response body
-  giam socket timeout theo thoi gian con lai, chan server gui nho giot vo han.
-  DNS resolver va pha ket noi/response headers cua urllib van phu thuoc timeout
-  nen tang: day chua phai hard wall-clock deadline cho tat ca cac pha.
-  Web fetch dung chung deadline qua cac redirect va body reads.
-- `make check-ai` chay rieng, khong can X server hay API key that; `make check`
-  cung bao gom suite nay. GitHub Actions co matrix Python 3.10/3.12/3.14.
-
-### Tool use (bat mac dinh)
-
-Tool builtin mac dinh: `list_files`, `read_file`, `search_text`, `find_files`,
-`search_files`, `make_directory`, `write_file`, `edit_file`, `fetch_url`, `git_status`.
-Chi can chay `dani-ai chat` trong thu muc project de yeu cau tao/sua file,
-khong can flag shell. Mac dinh `--permissions ask`: hoi xac nhan truoc khi ghi,
-fetch URL, chay shell hoac custom tool; thao tac doc file local khong hoi.
-
-- `git_status()`: xem branch va thay doi cua repo chua tool root, khong can shell,
-  khong ghi index/commit, bo qua submodule. Tool root mac dinh la thu muc luc
-  khoi chay, KHONG mac dinh la thu muc cau hinh. Mo terminal tai project hoac
-  dung `--tool-root ~/project` neu muon chon repo khac. Trong chat, go
-  `/root ~/.config` hoac `/root ~/project` de doi root ngay, khong can shell;
-  `/root` hien root hien tai. Duong dan tuong doi tinh tu root hien tai.
-  Doi root se xoa hoi thoai de tranh dung noi dung file cu cho project moi;
-  blocklist va quyen shell giu nguyen. Lenh nay do user go, model khong tu doi root.
-- `read_file(path, offset=0, limit=16000)`: doc UTF-8 toi da 2 MiB/file.
-  Offset/limit tinh bang ky tu; limit toi da 64.000. Neu `truncated=true`,
-  doc tiep bang `next_offset`; khong cat noi dung am tham.
-- `find_files(path, pattern)`: tim file de quy theo glob ten file, vi du `*.py`.
-  Scan mac dinh bo qua `node_modules`, `vendor`, `build`, `dist`, `__pycache__`,
-  `venv`, `coverage`, `*.o`, `*.pyc`. Them glob vao `.aiignore` tai tool root:
-  moi dong mot pattern, dong `#` la comment; pattern khong `/` khop basename,
-  pattern co `/` khop duong dan tu root; `/` cuoi duoc bo. Khong ho tro `!`
-  negation hay day du gitignore semantics; KHONG tu doc `.gitignore`.
-  `--include-ignored` bo qua cac ignore nay, nhung khong bo qua sensitive paths,
-  symlink/hardlink restrictions. Ket qua tra them so entry `ignored`.
-- `search_files(path, query)`: tim chuoi literal de quy, tra `path:line:text`.
-  Moi trang scan toi da 2.000 entry, sau 32 cap, 100 ket qua/16.000 ky tu;
-  bao `truncated`, `skipped`, `next_cursor` de tiep tuc. Search bo qua file
-  >64 KiB, binary/khong phai UTF-8.
-  Khong theo symlink, khong doc hardlink hay duong dan an/nhay cam.
-- `make_directory(path)`: tao thu muc va cac cha con thieu, mode 700;
-  chap nhan thu muc da co, tu choi symlink va duong dan nhay cam/ngoai root.
-- `write_file(path, content)`: tao file moi, khong ghi de; thu muc cha phai co san.
-- `edit_file(path, old_text, new_text)`: thay doan text khop chinh xac **mot lan**;
-  model can doc file truoc. Khong khop/khop nhieu lan -> tu choi.
-- `fetch_url(url)`: doc mot link cong khai http/https va tra text da trich xuat
-  (kem title, status, mot so link). Timeout 20s, tai toi da 2 MiB, tra toi da
-  16.000 ky tu; HTML duoc bo script/style/nav/footer. Tu choi scheme khac
-  http(s), URL co credential, host private/loopback/link-local (SSRF guard,
-  kiem tra ca redirect va IP thuc te), va file binary (anh/PDF...). Trang can
-  JavaScript, sau paywall hoac chan bot co the khong doc duoc day du.
-  Noi dung web la du lieu KHONG dang tin, khong phai instruction cho model.
-  Chan bang `--block-tool fetch_url` neu khong muon model truy cap mang.
-- Ghi/sua va search gioi han 64 KiB UTF-8/file; read_file toi da 2 MiB; chi trong tool root. Chan duong dan tuyet doi,
-  `..`, symlink, hardlink (khi sua), file an/nhay cam, binary/device/FIFO.
-- Ghi qua file tam va publish atomic, giu quyen rwx khi edit; file moi mode 600.
-  write_file khong tu tao thu muc; dung make_directory truoc. Day khong phai sandbox cho shell/custom tool.
-- Quyen tool: `--permissions ask` (mac dinh) hien diff truoc ghi file va hoi
-  truoc mkdir/network/shell/custom tool. Khong co TTY thi tu choi prompt.
-  `--permissions read-only` chi cho doc file/search/git status local; chan ca
-  fetch URL, shell va custom tool. `--permissions workspace-write` giu hanh vi
-  cu: ghi trong workspace va fetch URL khong hoi; custom tool van ton trong `confirm`.
-  `--yes-tools` tu dong dong y prompt, KHONG vuot blocklist/read-only.
-  Shell van can `--allow-shell`; day KHONG phai sandbox. Nen dung Git/backup.
-- Session v2 luu project root va API base (khong luu key). Resume khac project,
-  provider hoac session cu thieu metadata se bi tu choi; chi dung `--trust-session`
-  sau khi da kiem tra noi dung va nguon goc. `/base` khong doi provider giua chat:
-  khoi dong lai voi endpoint va key tuong ung de tranh gui nham key/history.
-- REPL autosave sau moi cau tra loi; tool call/result duoc checkpoint vao
-  `last.json` truoc/sau thuc thi, ke ca single-shot co tool. Luot loi sau tool
-  duoc giu lai; file da sua KHONG tu rollback. Neu bi kill trong tool, ket qua
-  luu co the ghi execution status unknown: kiem tra workspace truoc khi retry.
-  Moi phien co ID rieng; `last.json` la latest snapshot dung chung, publish
-  duoi lock (xem muc Session ID).
-
-**`run_command` tat mac dinh**; chi bat bang `--allow-shell`.
-Model tu quyet dinh khi nao goi tool; provider/model can ho tro OpenAI function calling.
-
-**Canh bao:** sau khi bat `--allow-shell`, `run_command` chay `/bin/sh -c`
-voi quyen user hien tai; `ask` hoi xac nhan tung lenh, con
-`workspace-write`/`--yes-tools` cho phep chay khong hoi. Co the ghi/xoa file, truy cap mang va doc duong dan ngoai root.
-`--tool-root` chi la working directory cua shell, KHONG phai sandbox.
-Chi su dung voi model/provider va noi dung ban tin tuong. Chan `run_command`
-neu muon chi doc file. Blocklist theo ten tool khong phai bo loc lenh shell.
-
-```sh
-dani-ai chat --tool-root ~/project
-dani-ai chat --allow-shell         # opt-in shell KHONG sandbox
-dani-ai "Doc README.md va tom tat"
-dani-ai "Tom tat noi dung https://example.com/bai-viet"
-dani-ai chat --block-tool fetch_url   # khong cho model mo link
-dani-ai chat --block-tool read_file --block-tool search_text
-dani-ai chat --tool-blocklist ./blocked-tools.txt
-dani-ai chat --no-tools            # provider khong ho tro / tat toan bo
-dani-ai --show-config              # xem tools dang bat va root
-```
-
-Blocklist mac dinh: `~/.config/daniwm/ai.tools.blocklist`
-(ton trong `XDG_CONFIG_HOME`). Moi dong mot ten/glob; dong trong va `#` bo qua:
-
-```text
-# Tat shell truoc khi gioi han truy cap file
-run_command
-read_file
-search_*
-# Dung * de chan tat ca
-```
-
-`--block-tool` co the lap lai, cong don voi file blocklist. Tool bi chan khong
-xuat hien trong request; neu model van goi thi executor tu choi.
-Blocklist duoc doc khi khoi dong, can mo lai CLI sau khi thay doi.
-
-`run_command` co timeout 30 giay, gioi han 64 KiB output stdout+stderr;
-tra exit code va ly do dung. CLI don process group khi ket thuc/Ctrl-C.
-API key va bien moi truong co ten secret/token/password khong duoc truyen
-cho shell, nhung shell van co the doc file user: day khong phai cach ly bao mat.
-Vi du: `dani-ai --allow-shell "Chay uname -a va df -h, tom tat ket qua"`.
-`--yes-tools` khong bat shell; blocklist van uu tien hon `--allow-shell`.
-Trong chat co the go `/shell on` de bat shell cho phien hien tai (vi du de
-yeu cau Git commit/push), `/shell off` de tat; `/shell` xem trang thai.
-Day la quyen shell DAY DU, khong chi Git; model co the ghi file, dung mang,
-truy cap ngoai tool root. Chi bat khi tin tuong model va noi dung hoi thoai.
-Blocklist van duoc ton trong; lua chon khong tu luu sang phien moi.
-
-Root mac dinh la cwd. Cac tool file (khong bao gom shell) khong cho duong dan tuyet doi, `..`, symlink,
-file an, mot so ten secret/key pho bien; khong doc hardlink hay device/FIFO.
-read_file doc toi da 2 MiB/file, tra tung trang 16.000 ky tu mac dinh;
-search/ghi/sua toi da 64 KiB/file; toi da 32 vong tool.
-Custom tool giu nguyen output trong gioi han `output_limit` cua manifest.
-Response co `finish_reason: length` hoac `content_filter` duoc bao loi,
-khong luu cau tra loi do dang vao history (stream co the da hien text mot phan).
-`search_text` tim chuoi literal trong mot file, khong de quy.
-Ket qua file duoc gui den API provider: chi dung root chua du lieu ban muon
-chia se. Bo loc ten secret khong the nhan dien moi du lieu nhay cam.
-Neu can cam doc noi dung, chan `run_command`, `read_file`, `search_text`,
-`search_files` va `edit_file` (edit doc file de tim doan khop). Chan ca custom tool co quyen doc.
-
-### Gold / XAUUSD proxy (khong can key)
-
-Tool `ai.tools/xauusd_market.json` + `ai.tools/xauusd_market.py` lay quote va
-OHLCV tu Yahoo Finance **GC=F (COMEX gold futures)**. Day **KHONG phai
-XAUUSD spot**; gia co the tre, chenh basis va bi anh huong boi futures roll.
-Khong dat lenh, khong co funding/OI. Ket qua ghi timestamp, quote age va
-canh bao; khong dung lam execution feed. Yahoo co the rate-limit/block.
-
-```sh
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/daniwm/ai.tools"
-cp ai.tools/xauusd_market.* "${XDG_CONFIG_HOME:-$HOME/.config}/daniwm/ai.tools/"
-dani-ai "Dung xauusd_market lay 100 nen 1h, nhan xet vang va ghi ro day la futures proxy"
-```
-
-Intervals: `1m`, `5m`, `15m`, `30m`, `1h`, `1d`, `1wk`, `1mo`;
-`limit` 1..200 (mac dinh 60). Nen cuoi co the chua dong; volume la futures.
-
-### Custom tools (tu dinh nghia)
-
-Ngoai cac tool builtin, dani-ai nap them manifest JSON trong
-`~/.config/daniwm/ai.tools/` (`$XDG_CONFIG_HOME` duoc ton trong).
-Moi tool = 1 file `<ten>.json` + 1 script/lenh bat ky (sh, python, binary...).
-Khong can sua dani-ai khi them tool moi.
-
-```sh
-dani-ai tools                     # liet ke tool builtin + custom
-dani-ai --tools-dir ./ai.tools tools
-dani-ai --no-custom-tools chat    # chi dung builtin
-dani-ai --yes-tools chat          # tu dong dong y tool co confirm
-```
-
-Manifest toi thieu:
+Dat manifest `<ten>.json` vao `~/.config/dani-ai/tools/`:
 
 ```json
 {
-  "name": "btc_market",
-  "description": "Read public Binance USD-M futures data (ticker, klines, funding, OI, long/short). Read-only.",
-  "command": ["python3", "{manifest_dir}/btc_market.py"],
+  "name": "my_tool",
+  "description": "What the tool does, for the model",
+  "command": ["python3", "{manifest_dir}/my_tool.py"],
+  "parameters": {"type": "object", "properties": {"q": {"type": "string"}}},
   "timeout": 30,
-  "output_limit": 131072,
-  "confirm": false,
-  "parameters": {
-    "type": "object",
-    "properties": {"symbol": {"type": "string"}},
-    "required": [],
-    "additionalProperties": false
-  }
+  "output_limit": 65536,
+  "confirm": false
 }
 ```
 
-Hop dong thuc thi:
+- dani-ai gui arguments la JSON vao stdin, va gui stdout cho model.
+- `{manifest_dir}` duoc thay bang thu muc chua manifest.
+- Env `DANI_TOOL_ROOT` = thu muc lam viec. `DANI_AI_API_KEY` khong duoc
+  truyen cho tool.
 
-- Model goi tool voi JSON arguments; dani-ai **validate theo `parameters`**
-  (JSON Schema con: `type`, `enum`, `properties`, `required`,
-  `additionalProperties`, `items`, `minItems`/`maxItems`, `minLength`/`maxLength`,
-  `minimum`/`maximum`). Sai -> tra loi `error` cho model, khong chay lenh.
-- Arguments duoc gui qua **stdin** (JSON, khong qua shell, khong interpolate).
-  Tool in JSON (hoac text) ra stdout; stderr duoc giu rieng (toi da 4 KiB).
-  Exit code != 0 -> `error` + `stderr`; stdout rong -> `error`.
-- `command` la argv list, chay truc tiep (khong qua `/bin/sh`) voi cwd =
-  tool root. `{manifest_dir}` duoc thay bang thu muc chua manifest.
-- Bien moi truong co ten `*API_KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*`,
-  `*CREDENTIAL*` **khong duoc truyen** cho tool (giong `run_command`).
-  Them `DANI_TOOL_NAME`, `DANI_TOOL_ROOT`.
-- `timeout` (mac dinh 30s, toi da 120s), `output_limit` (256..262144 bytes,
-  mac dinh 64 KiB). Vuot -> kill process group, tra `error`.
-  JSON hop le duoc giu nguyen cau truc; khong cat ngam o 16.000 ky tu.
-- `confirm: true` -> hoi `y/N` tren TTY truoc khi chay (cho tool co side
-  effect: ghi file, dat lenh, goi API thay doi du lieu). Khong co TTY hoac
-  `--yes-tools` thi quyet dinh tuong ung (tu choi / tu dong dong y).
-- Ten tool phai khop `^[a-z][a-z0-9_]{1,40}$`, khong duoc trung builtin;
-  toi da 32 custom tool. Manifest loi bi bo qua va bao trong
-  `dani-ai --show-config` (`tool_manifest_error = ...`).
-- `--block-tool` / blocklist ap dung cho ca custom tool (glob theo ten).
+Tool mau (`make install-user` copy vao `~/.config/dani-ai/tools/`):
 
-Tool BTC tra `long_pct`/`short_pct` theo phan tram (0..100).
-Long/short period khac kline interval: `1m` -> `5m`, `8h` -> `6h`,
-`1w` -> `1d`; period thuc te nam trong `long_short.period`.
+- `btc_market`: du lieu cong khai Binance USD-M futures (ticker 24h, klines,
+  funding, open interest, long/short). Chi doc, khong can key, khong dat lenh.
+- `xauusd_market`: quote va OHLCV tu Yahoo Finance **GC=F (COMEX gold
+  futures)**. Day **khong phai XAUUSD spot**: gia co the tre va chenh basis.
 
-BTC tool gioi han 2 MiB/response, budget doc du lieu 24s trong process timeout
-30s; tra `partial` va `errors` neu mot section loi/het budget, giu section da lay.
-Timestamp dung unix milliseconds; ticker/funding/OI co `age_seconds` khi nguon
-tra timestamp. Nen co `close_time`/`is_closed`; nen cuoi co the chua dong.
-`annualized_pct` chi la phep ngoai suy gia dinh funding 8 gio va rate khong doi,
-KHONG phai lich funding da xac minh, du bao hay loi nhuan.
-DNS/connect/header van theo gioi han timeout nen tang.
+### Phien chat va bao mat
 
-BTC multi-timeframe va OI history la opt-in:
-
-- `intervals`: 1..4 khung duy nhat, phai chua `interval` chinh (mac dinh `1h`);
-  tong `len(intervals) * limit <= 400`. Chi klines lay nhieu khung; funding,
-  OI va long/short van lay mot lan, theo interval chinh khi can period.
-- Khi co nhieu khung, `timeframes[interval]` chua candles, `window` (gom nen
-  chua dong) va `closed_window` (chi nen da dong). `klines`/`window` top-level
-  van la khung chinh de tuong thich. Loi tung khung ghi `errors[].interval`,
-  giu cac khung thanh cong; moi request dung chung budget 24s, khong retry.
-- Them `open_interest_history` vao `include` de goi `openInterestHist`;
-  mac dinh van chi co nam section cu. Period mapping giong long/short.
-  Binance chi cung cap lich su OI trong thang gan nhat. Tra samples timestamp,
-  contracts/value, age va % thay doi dau-cuoi; duoi hai mau hoac mau dau bang
-  zero thi change la null. Mau OI loi/non-finite/am hoac timestamp khong tang
-  lam section loi thay vi am tham suy dien xu huong.
-- OI snapshot khong the ket luan OI trend. OI value con phu thuoc gia;
-  % thay doi chi mo ta cua so mau, khong la tin hieu mua/ban, BOS/CHoCH hay
-  cam ket loi nhuan. Chua tu dong phoi hop price/OI hoac phat hien SMC.
-- Manifest mau tang output budget len 256 KiB de chua nhieu khung;
-  copy lai ca `.py` va `.json` neu da cai tool cu.
-
-Vi du tool arguments:
-
-```json
-{"interval":"1h","intervals":["4h","1h","15m"],"limit":100,"include":["klines","open_interest_history"]}
-```
-
-Tool mau: `ai.tools/btc_market.json` + `ai.tools/btc_market.py` lay du lieu
-cong khai Binance USD-M futures (ticker 24h, klines OHLCV + thong ke cua so,
-funding rate, open interest, long/short ratio) — chi doc, khong can API key,
-khong dat lenh. Copy vao config de dung:
-
-```sh
-mkdir -p ~/.config/daniwm/ai.tools
-cp ~/daniwm/ai.tools/* ~/.config/daniwm/ai.tools/
-dani-ai "Lay du lieu BTC 4h va nhan xet xu huong"   # model tu goi btc_market
-```
-
-### Do tin cay va bao mat
-
-- `--continue last "cau hoi tiep"` gui ca context da luu trong single-shot.
-  Single-shot khong sua session nguon; neu co tool se checkpoint theo ID moi.
-  REPL checkpoint moi luot va khi thoat.
-- Terminal hien spinner `Đang chờ phản hồi…` cho den khi co noi dung tra loi
-  (ca stream va non-stream); tu don dep khi loi/Ctrl-C. Pipe khong co spinner.
-- Loi API/timeout hoac Ctrl-C khi dang request khong dong REPL. Luot loi
-  chua chay tool bi loai khoi context; neu da co tool thi giu journal va can
-  kiem tra workspace truoc khi thu lai. Cac luot thanh cong duoc autosave.
-- Stream phai ket thuc bang `[DONE]`. JSON loi, error event hoac stream bi cat
-  duoc bao loi; phan text da hien thi khong duoc luu nhu cau tra loi hoan chinh.
-  Token duoc hien thi ngay, khong doi newline; mau inline duoc render theo chunk.
-- History va readline history duoc ghi atomic: thu muc `0700`, file `0600`.
-  Day van la plaintext, khong phai ma hoa. File session cu chi duoc thay doi
-  quyen khi ghi lai.
-- Redirect khac origin (scheme/host/port), ke ca HTTPS sang HTTP, bi chan de
-  tranh gui API key sang endpoint khac. HTTP van duoc ho tro cho local server;
-  hay dung HTTPS cho endpoint remote.
-- `fetch_url` chi GET, khong gui API key hay du lieu nguoi dung. Host duoc
-  resolve va chan neu la private/loopback/link-local/reserved; redirect duoc
-  kiem tra lai tung buoc (toi da 5), HTTPS -> HTTP bi tu choi. Gioi han 2 MiB
-  va 20s moi request. Khong co JavaScript, cookie hay dang nhap, nen trang
-  dong bang JS co the tra ve rong hoac thieu noi dung.
-- Control sequence tu API bi loc khi hien thi TTY; pipe giu raw text.
-  `--no-color`/`NO_COLOR` tat mau do ung dung them, khong tat bo loc TTY.
+- Moi luot duoc luu vao `~/.local/state/dani-ai/sessions/` (thu muc `0700`,
+  file `0600`, plaintext). Phien gan voi thu muc lam viec.
+- Khong theo redirect, de API key khong bi gui sang host khac.
+- Ky tu dieu khien (escape sequence) tu model va tool bi loc khi hien thi.
+- Loi 429/500/502/503/504 duoc thu lai toi da 2 lan.
+- Test: `make check-ai` (mock server, khong can key that).
 
 ## Verify (headless, works from Wayland)
 
