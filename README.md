@@ -610,6 +610,8 @@ Danh sach lenh `bash` (tuy chon) trong `config.json`:
 - Luon hoi: lenh co `$(...)`, backtick, `<(...)`, hoac bat dau bang lenh co the
   chay lenh khac (`sh`, `bash`, `eval`, `xargs`, `find`, `env`, `sudo`, `python`...).
 - Day khong phai sandbox: `exclude` van co the bi lach qua (vi du qua mot script).
+- Mau day du: `ai.config.example.json` (exclude cac lenh nguy hiem: xoa file,
+  o dia, quyen, process, git push/reset, cai package, mang).
 - `grep` dung `rg` neu co (nhanh, theo `.gitignore`), khong thi dung Python.
 - `bash`: timeout 120 s (toi da 600 s), output dai bi cat giua.
   Khi het gio hoac Ctrl+C, ca process group bi kill.

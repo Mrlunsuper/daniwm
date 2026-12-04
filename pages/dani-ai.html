@@ -301,6 +301,7 @@ dani-ai --yolo                <span class="c"># không hỏi xác nhận (cẩn 
       <li>Một mục khớp các chữ đầu: <code>git status</code> khớp <code>git status -s</code>, không khớp <code>git push</code>. Lệnh ghép (<code>&amp;&amp;</code>, <code>;</code>, <code>|</code>) được kiểm tra từng phần.</li>
       <li>Luôn hỏi: lệnh có <code>$(...)</code>, backtick, hoặc bắt đầu bằng <code>sh</code>, <code>bash</code>, <code>eval</code>, <code>xargs</code>, <code>find</code>, <code>env</code>, <code>sudo</code>, <code>python</code>…</li>
       <li>Đây không phải sandbox: <code>exclude</code> vẫn có thể bị lách qua, ví dụ qua một script.</li>
+      <li>Mẫu đầy đủ: <code>ai.config.example.json</code> — exclude các lệnh nguy hiểm (xoá file, ổ đĩa, quyền, process, <code>git push</code>/<code>reset</code>, cài package, mạng).</li>
     </ul>
   </div>
 </section>

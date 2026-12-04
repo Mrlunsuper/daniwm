@@ -181,6 +181,7 @@ install-examples:
 	install -Dm644 run.config $(DESTDIR)$(EXAMPLEDIR)/run.config.example
 	install -Dm755 autostart.sh $(DESTDIR)$(EXAMPLEDIR)/autostart.sh.example
 	install -Dm644 ai.system.example $(DESTDIR)$(EXAMPLEDIR)/ai.system.example
+	install -Dm644 ai.config.example.json $(DESTDIR)$(EXAMPLEDIR)/ai.config.example.json
 	install -Dm644 ai.tools/btc_market.json $(DESTDIR)$(EXAMPLEDIR)/ai.tools/btc_market.json
 	install -Dm755 ai.tools/btc_market.py $(DESTDIR)$(EXAMPLEDIR)/ai.tools/btc_market.py
 	install -Dm644 ai.tools/xauusd_market.json $(DESTDIR)$(EXAMPLEDIR)/ai.tools/xauusd_market.json
@@ -221,6 +222,7 @@ install-user:
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/daniwm $(DESTDIR)$(BINDIR)/dani-comp $(DESTDIR)$(BINDIR)/dani-run $(DESTDIR)$(BINDIR)/dani-ai $(DESTDIR)$(SESSIONDIR)/daniwm.desktop
 	rm -f $(DESTDIR)$(EXAMPLEDIR)/config.example $(DESTDIR)$(EXAMPLEDIR)/run.config.example $(DESTDIR)$(EXAMPLEDIR)/autostart.sh.example $(DESTDIR)$(EXAMPLEDIR)/ai.system.example
+	rm -f $(DESTDIR)$(EXAMPLEDIR)/ai.config.example.json
 	rm -f $(DESTDIR)$(EXAMPLEDIR)/ai.tools/btc_market.json $(DESTDIR)$(EXAMPLEDIR)/ai.tools/btc_market.py
 	rm -f $(DESTDIR)$(EXAMPLEDIR)/ai.tools/xauusd_market.json $(DESTDIR)$(EXAMPLEDIR)/ai.tools/xauusd_market.py
 

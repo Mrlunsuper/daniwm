@@ -1,0 +1,22 @@
+{
+  "api_key": "sk-...",
+  "base": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "bash": {
+    "mode": "exclude",
+    "commands": [
+      "rm", "rmdir", "shred", "unlink", "truncate", "mv", "ln",
+      "dd", "mkfs", "fdisk", "parted", "wipefs", "mount", "umount",
+      "chmod", "chown", "chgrp", "chattr",
+      "kill", "pkill", "killall", "reboot", "shutdown", "poweroff", "halt", "systemctl", "crontab",
+      "sudo", "su", "doas", "pkexec",
+      "git push", "git reset", "git clean", "git checkout", "git restore", "git rebase",
+      "git commit", "git merge", "git branch", "git stash", "git tag",
+      "gh",
+      "dnf", "yum", "apt", "apt-get", "rpm", "flatpak", "snap",
+      "pip", "pip3", "npm", "npx", "yarn", "pnpm", "composer",
+      "curl", "wget", "scp", "rsync", "ssh", "nc", "ncat",
+      "docker", "podman", "ddev"
+    ]
+  }
+}
