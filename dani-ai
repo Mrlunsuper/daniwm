@@ -792,12 +792,20 @@ class Perms:
 
 # ---------------------------------------------------------------- agent
 
+def show_path(value):
+    """Path for display: relative inside the working directory."""
+    p = resolve(value)
+    return short(p) if inside_cwd(p) else str(value)
+
+
 def describe(name, a):
-    for k in ("command", "path", "pattern"):
+    for k in ("command", "pattern", "path"):
         if k in a and isinstance(a[k], str):
             v = a[k].strip().splitlines()[0] if a[k].strip() else ""
-            if name == "grep" and a.get("path"):
-                v += "  in %s" % a["path"]
+            if k == "path":
+                v = show_path(v)
+            elif a.get("path") and isinstance(a["path"], str):
+                v += "  in " + show_path(a["path"])
             return clean(v)[:100]
     return clean(json.dumps(a, ensure_ascii=False))[:100]
 
