@@ -76,6 +76,21 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b'data: "just a string"\n\ndata: [DONE]\n\n')
             return
+        if "NOINDEX" in user:  # two calls, no index field, full call per chunk
+            return self.stream([
+                {"tool_calls": [{"id": "c1", "type": "function", "function": {
+                    "name": "read_file", "arguments": json.dumps({"path": "notes.txt"})}}]},
+                {"tool_calls": [{"id": "c2", "type": "function", "function": {
+                    "name": "glob", "arguments": json.dumps({"pattern": "*.txt"})}}]}], "tool_calls")
+        if "BADARGS" in user:
+            return self.stream(call("write_file", {"path": "bad.txt", "content": 123}), "tool_calls")
+        if "READOUT" in user:
+            return self.stream(call("read_file", {"path": "/etc/hostname"}), "tool_calls")
+        if "READFIFO" in user:
+            return self.stream(call("read_file", {"path": "pipe"}), "tool_calls")
+        if "EDITCRLF" in user:
+            return self.stream(call("edit_file", {"path": "crlf.txt", "old_text": "a\nb", "new_text": "x\ny"}),
+                               "tool_calls")
         if "READ" in user:
             return self.stream(call("read_file", {"path": "notes.txt"}), "tool_calls")
         if "GLOB" in user:
@@ -163,6 +178,57 @@ mkdir -p "$TMP/bin"
 for b in python3 setsid; do ln -sf "$(command -v $b)" "$TMP/bin/$b"; done
 out=$(PATH="$TMP/bin" run "GREP it")
 check "grep works without rg" 'echo "$out" | grep -q "notes.txt:2:needle here" && echo "$out" | grep -q "sub/deep.txt:1:needle deep" && ! echo "$out" | grep -q skip.txt' "$out"
+
+out=$(run "NOINDEX calls")
+check "tool calls without index stay separate" 'echo "$out" | grep -q "● read_file notes.txt" && echo "$out" | grep -q "● glob \*.txt"' "$out"
+
+out=$(run "BADARGS"); code=$?
+check "bad argument type gives the model an error" '[ $code -eq 0 ] && echo "$out" | grep -q "TOOL_RESULT: error: content must be a string" && [ ! -e bad.txt ]' "$out $(cat "$TMP/err")"
+
+out=$(run "READOUT")
+check "read outside the directory needs approval" 'echo "$out" | grep -q "no terminal" && ! echo "$out" | grep -q TOOL_RESULT && grep -q "outside the working directory" "$TMP/err"' "$out"
+
+mkfifo pipe
+out=$(run "READFIFO")
+check "read_file refuses a FIFO" 'echo "$out" | grep -q "TOOL_RESULT: error: not a regular file"' "$out"
+rm -f pipe
+
+printf 'a\r\nb\r\nc\r\n' > crlf.txt
+out=$(run --yolo "EDITCRLF")
+check "edit keeps CRLF line endings" '[ "$(od -An -c crlf.txt | tr -d " \n")" = "x\\r\\ny\\r\\nc\\r\\n" ]' "$(od -An -c crlf.txt) $out"
+
+out=$(python3 - "$AI" <<'EOF2'
+import importlib.machinery, importlib.util, os, pty, sys
+loader = importlib.machinery.SourceFileLoader("dani_ai", sys.argv[1])
+spec = importlib.util.spec_from_loader("dani_ai", loader)
+m = importlib.util.module_from_spec(spec)
+loader.exec_module(m)
+key = m.Perms.key
+checks = [
+    key("bash", {"command": "make check"})[0] == "bash:make",
+    key("bash", {"command": "find . -exec rm {} +"})[0] == "bash:find . -exec rm {} +",
+    key("bash", {"command": "git status -s"})[0] == "bash:git status",
+    key("bash", {"command": "git -c x=y log"})[0] == "bash:git -c x=y log",
+    key("bash", {"command": "ls; rm x"})[0] == "bash:ls; rm x",
+]
+# A non-ASCII key must not approve: only an exact y/n/a counts.
+pid, fd = pty.fork()
+if pid == 0:
+    os._exit({"n": 10, "y": 11}.get(m.read_key("? ", "nya"), 12))
+import signal, time
+signal.alarm(10)  # never hang the suite
+buf = b""
+while b"?" not in buf:
+    buf += os.read(fd, 100)
+time.sleep(0.3)  # setcbreak flushes input sent before it runs
+os.write(fd, "\xe1".encode() + b"\xc3n")
+_, status = os.waitpid(pid, 0)
+checks.append(os.waitstatus_to_exitcode(status) == 10)
+print("UNIT", checks)
+EOF2
+)
+rm -rf "$ROOT/__pycache__"
+check "bash always-key rules, non-ASCII key does not approve" 'echo "$out" | grep -q "UNIT \[True, True, True, True, True, True\]"' "$out"
 
 out=$(run "BADSHAPE"); code=$?
 check "bad stream data is an error, not a crash" '[ $code -eq 1 ] && grep -q "bad data from API" "$TMP/err" && ! grep -q Traceback "$TMP/err"' "$(cat "$TMP/err")"

@@ -1,13 +1,5 @@
 #!/usr/bin/env python3
-"""dani-ai: a small coding agent for the terminal (OpenAI-compatible API, BYOK).
-
-  dani-ai                 open the agent in the current directory
-  dani-ai "question"      ask once and exit (stdin is appended when piped)
-  dani-ai -c              continue the last session of this directory
-
-Config: ~/.config/dani-ai/config.json  {"api_key", "base", "model", "extra"}
-Python stdlib only.
-"""
+"""dani-ai: a small coding agent for the terminal (OpenAI-compatible API, BYOK)."""
 import argparse
 import difflib
 import fnmatch
@@ -17,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,9 +35,14 @@ DEFAULT_MODEL = "gpt-4o-mini"
 HTTP_TIMEOUT = 180          # seconds without data before a request fails
 MAX_ROUNDS = 50             # tool rounds per user turn
 TOOL_OUTPUT_MAX = 30000     # characters of one tool result sent to the model
+READ_MAX = 10 * 1024 * 1024  # bytes read_file and edits may load
 SCAN_MAX = 50000          # files one glob/grep may scan
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 SECRET_ENV = ("DANI_AI_API_KEY",)
+# Commands that can run other commands: "always" approves only the exact command.
+WRAPPERS = {"env", "xargs", "find", "sh", "bash", "zsh", "dash", "sudo", "doas", "nice", "nohup",
+            "timeout", "exec", "eval", "command", "watch", "python", "python3", "perl", "ruby",
+            "node", "awk", "sed", "ssh"}
 
 BASE_PROMPT = """You are dani-ai, a coding agent in the user's terminal on Linux.
 You help with software tasks: you read and change files and run commands in the working directory.
@@ -279,7 +277,7 @@ def read_key(prompt, choices):
                 ch = os.read(fd, 1).decode("utf-8", "ignore").lower()
                 if ch in ("\r", "\n"):
                     ch = choices[0]
-                if ch in choices:
+                if len(ch) == 1 and ch in choices:
                     out(ch)
                     return ch
         finally:
@@ -397,8 +395,8 @@ class API:
                         if isinstance(delta.get("content"), str) and delta["content"]:
                             text.append(delta["content"])
                             on_text(delta["content"])
-                        for pos, tc in enumerate(delta.get("tool_calls") or []):
-                            self._merge_call(calls, pos, tc)
+                        for tc in delta.get("tool_calls") or []:
+                            self._merge_call(calls, tc)
                         finish = choice.get("finish_reason") or finish
             except (OSError, http.client.HTTPException) as e:
                 raise AIError("stream failed: %s" % e)
@@ -411,9 +409,14 @@ class API:
         return self._message("".join(text), [calls[i] for i in sorted(calls)])
 
     @staticmethod
-    def _merge_call(calls, pos, tc):
+    def _merge_call(calls, tc):
         index = tc.get("index")
-        c = calls.setdefault(index if isinstance(index, int) else pos, {
+        if not isinstance(index, int):
+            # No index: a new id starts a new call, other chunks extend the last one.
+            last = max(calls) if calls else -1
+            new_id = tc.get("id") and (last < 0 or tc["id"] != calls[last]["id"])
+            index = last + 1 if new_id or last < 0 else last
+        c = calls.setdefault(index, {
             "id": "", "type": "function", "function": {"name": "", "arguments": ""}})
         if tc.get("id"):
             c["id"] = tc["id"]
@@ -530,9 +533,25 @@ def short(path):
         return str(path)
 
 
+def read_limited(p):
+    """Read a regular file of at most READ_MAX bytes."""
+    info = p.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ToolError("not a regular file")
+    if info.st_size > READ_MAX:
+        raise ToolError("file too large (%d MB). Use grep, or bash with head/sed." % (info.st_size >> 20))
+    with open(p, "rb") as f:
+        return f.read(READ_MAX)
+
+
+def read_text(p):
+    """Read text as bytes, so CRLF line endings stay as they are."""
+    return read_limited(p).decode("utf-8")
+
+
 def t_read_file(a):
     p = resolve(a["path"])
-    data = p.read_bytes()
+    data = read_limited(p)
     if b"\0" in data[:8192]:
         raise ToolError("binary file")
     lines = data.decode("utf-8", "replace").splitlines()
@@ -547,13 +566,19 @@ def t_read_file(a):
 
 def prepare_change(name, a):
     """Returns (path, old content or None, new content) without writing."""
+    keys = ("path", "content") if name == "write_file" else ("path", "old_text", "new_text")
+    for k in keys:
+        if not isinstance(a.get(k), str):
+            raise ToolError("%s must be a string" % k)
     p = resolve(a["path"])
-    old = p.read_text(encoding="utf-8") if p.is_file() else None
+    old = read_text(p) if p.exists() else None
     if name == "write_file":
         return p, old, a["content"]
     if old is None:
         raise ToolError("file not found: %s" % a["path"])
     find, repl = a["old_text"], a["new_text"]
+    if "\r\n" in old and "\r\n" not in find:
+        find, repl = find.replace("\n", "\r\n"), repl.replace("\n", "\r\n")
     if not find:
         raise ToolError("old_text is empty")
     count = old.count(find)
@@ -565,8 +590,11 @@ def prepare_change(name, a):
 
 
 def apply_change(p, old, new):
+    if (read_text(p) if p.exists() else None) != old:
+        raise ToolError("the file changed while waiting for approval. Read it again.")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(new, encoding="utf-8")
+    with open(p, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
     diff = list(difflib.unified_diff((old or "").splitlines(), new.splitlines(), lineterm="", n=0))
     plus = sum(1 for d in diff if d.startswith("+") and not d.startswith("+++"))
     minus = sum(1 for d in diff if d.startswith("-") and not d.startswith("---"))
@@ -703,17 +731,23 @@ def run_custom(t, a):
     env = tool_env()
     env.update(DANI_TOOL_ROOT=os.getcwd())
     try:
-        res = subprocess.run(t["command"], input=json.dumps(a).encode("utf-8"), capture_output=True,
-                             timeout=t["timeout"], env=env, start_new_session=True)
-    except subprocess.TimeoutExpired:
-        raise ToolError("timeout after %g s" % t["timeout"])
+        proc = subprocess.Popen(t["command"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=env, start_new_session=True)
     except OSError as e:
         raise ToolError(str(e))
-    text = res.stdout[:t["limit"]].decode("utf-8", "replace")
-    if res.returncode != 0:
-        raise ToolError("exit %d: %s" % (res.returncode,
-                                          (res.stderr.decode("utf-8", "replace") or text)[:2000]))
-    return text or "(no output)", "%d bytes" % len(res.stdout)
+    try:
+        stdout, stderr = proc.communicate(json.dumps(a).encode("utf-8"), timeout=t["timeout"])
+    except (subprocess.TimeoutExpired, KeyboardInterrupt) as e:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        raise ToolError("timeout after %g s" % t["timeout"])
+    text = stdout[:t["limit"]].decode("utf-8", "replace")
+    if proc.returncode != 0:
+        raise ToolError("exit %d: %s" % (proc.returncode,
+                                          (stderr.decode("utf-8", "replace") or text)[:2000]))
+    return text or "(no output)", "%d bytes" % len(stdout)
 
 
 # ---------------------------------------------------------------- permissions
@@ -731,8 +765,11 @@ class Perms:
         cmd = str(a.get("command", "")).strip()
         if re.search(r"[;&|`$<>()\n]", cmd) or not cmd:
             return "bash:" + cmd, "this exact command"
-        word = cmd.split()[0]
-        return "bash:" + word, "`%s ...` commands" % word
+        words = cmd.split()
+        if words[0] in WRAPPERS or (words[0] == "git" and (len(words) < 2 or words[1].startswith("-"))):
+            return "bash:" + cmd, "this exact command"
+        prefix = " ".join(words[:2]) if words[0] == "git" else words[0]
+        return "bash:" + prefix, "`%s ...` commands" % prefix
 
     def allow(self, name, a, outside=False):
         if self.yolo:
@@ -742,11 +779,13 @@ class Perms:
             return True
         if outside:
             warn("    this path is outside the working directory")
+            ans = read_key("    %s  %s  " % (paint("1;32", "[y] yes"), paint("1;31", "[n] no")), "ny")
+            return ans == "y"
         ans = read_key("    %s  %s  %s  " % (paint("1;32", "[y] yes"), paint("1;31", "[n] no"),
                                              paint("1;34", "[a] always: " + label)), "nya")
         if ans == "a":
             self.always.add(key)
-        return ans in "ya"
+        return ans in ("y", "a")
 
 
 # ---------------------------------------------------------------- agent
@@ -756,7 +795,7 @@ def describe(name, a):
         if k in a and isinstance(a[k], str):
             v = a[k].strip().splitlines()[0] if a[k].strip() else ""
             if name == "grep" and a.get("path"):
-                v += "  in " + a["path"]
+                v += "  in %s" % a["path"]
             return clean(v)[:100]
     return clean(json.dumps(a, ensure_ascii=False))[:100]
 
@@ -854,6 +893,9 @@ class Agent:
             self.repair()
             out()
             warn("cancelled")
+        except Exception:
+            self.repair()
+            raise
         finally:
             self.save()
 
@@ -890,7 +932,7 @@ class Agent:
                 for c in m["tool_calls"]:
                     if c["id"] not in done:
                         self.messages.append({"role": "tool", "tool_call_id": c["id"],
-                                              "content": "cancelled by the user"})
+                                              "content": "cancelled"})
                 return
 
     def run_tool(self, call):
@@ -903,8 +945,8 @@ class Agent:
         except ValueError as e:
             out(paint("31", "● %s: bad arguments" % clean(name)))
             return "error: arguments are not valid JSON (%s). Send smaller content or split the work." % e, False
-        out(paint("1;34", "● ") + paint("1", clean(name)) + " " + paint("2", describe(name, a)))
         try:
+            out(paint("1;34", "● ") + paint("1", clean(name)) + " " + paint("2", describe(name, a)))
             if name not in BUILTIN_NAMES and name not in self.custom:
                 raise ToolError("unknown tool")
             if name in ("write_file", "edit_file"):
@@ -923,8 +965,11 @@ class Agent:
                     return "denied by the user", True
                 result, note = run_custom(t, a)
             else:
+                path = resolve(a.get("path") or ".")
+                if not inside_cwd(path) and not self.perms.allow(name, a, outside=True):
+                    return "denied by the user", True
                 result, note = {"read_file": t_read_file, "glob": t_glob, "grep": t_grep}[name](a)
-        except (ToolError, OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as e:
+        except Exception as e:  # any bad tool input must still give the model a result
             msg = str(e) if not isinstance(e, KeyError) else "missing argument %s" % e
             out("  " + paint("31", "⎿ error: " + clean(msg)[:200]))
             return "error: " + msg, False
