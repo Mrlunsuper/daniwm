@@ -125,10 +125,13 @@ static int opt_ws_slide, opt_bounce;
 static struct {
     int active, dir, tracking;
     uint32_t sequence, from, to;
-    double p, start_p;
-    long long start, last;
+    double p, start_p, m; /* m: start speed of the ease, 3 = ease out cubic */
+    double target, v, vp; /* tracking: finger position, its speed in p/ms */
+    long long start, last, tick, vt; /* vp at vt: last speed sample */
     unsigned ms;
 } slide;
+#define SLIDE_SMOOTH_MS 16 /* drawn position follows the fingers with this lag */
+#define SLIDE_SETTLE_MIN_MS 80
 /* Last TRACK message; it can come before its scene starts. */
 static struct { uint32_t sequence; int phase, dir; double p; long long at; } track_msg;
 static double slide_p = 1.0; /* position for the frame being drawn */
@@ -557,24 +560,46 @@ static void opening_start(Win *w, long long now) {
 
 static double ease_out_cubic(double t) { t = 1.0 - t; return 1.0 - t * t * t; }
 
-/* Ease from p to 1; the time shrinks with the distance left. */
+/* Ease from 0 to 1 that starts at speed m and ends at speed 0. */
+static double slide_ease(double t, double m) {
+    return t * t * (3.0 - 2.0 * t) + m * t * (1.0 - t) * (1.0 - t);
+}
+/* Ease from p to 1; the time shrinks with the distance left. A finger
+ * speed v sets the start speed: a fast finger ends sooner. */
 static void slide_settle(long long now) {
+    double left = 1.0 - slide.p, ms = opt_workspace_ms * left;
+    slide.m = 3.0;
+    if (slide.v > 0.0 && ms > 0.0) {
+        double fit = 3.0 * left / slide.v;
+        double lo = ms < SLIDE_SETTLE_MIN_MS ? ms : SLIDE_SETTLE_MIN_MS;
+        if (fit < ms) ms = fit < lo ? lo : fit;
+        else slide.m = slide.v * ms / left;
+    }
     slide.tracking = 0;
+    slide.v = 0.0;
     slide.start = now;
     slide.start_p = slide.p;
-    slide.ms = (unsigned)(opt_workspace_ms * (1.0 - slide.p));
+    slide.ms = (unsigned)ms;
 }
 static double slide_value(long long now) {
     if (!slide.active) return 1.0;
     if (slide.tracking) return slide.p;
     if (!slide.ms || now - slide.start >= slide.ms) return 1.0;
     double t = now < slide.start ? 0.0 : (double)(now - slide.start) / slide.ms;
-    return slide.start_p + (1.0 - slide.start_p) * ease_out_cubic(t);
+    return slide.start_p + (1.0 - slide.start_p) * slide_ease(t, slide.m);
 }
 /* Frame step: a lost release settles; the end drops the images. */
 static void slide_tick(long long now) {
-    if (slide.active && slide.tracking && now - slide.last >= SLIDE_WATCHDOG_MS)
+    if (slide.active && slide.tracking && now - slide.last >= SLIDE_WATCHDOG_MS) {
+        slide.v = 0.0;
         slide_settle(now);
+    }
+    if (slide.active && slide.tracking && now > slide.tick) {
+        /* Touchpad events do not come on vsync: follow them once per frame. */
+        double dt = (double)(now - slide.tick);
+        slide.p += (slide.target - slide.p) * dt / (SLIDE_SMOOTH_MS + dt);
+        slide.tick = now;
+    }
     slide_p = slide_value(now);
     if (!slide.active) return;
     if (slide_p < 1.0) { fading = 1; return; }
@@ -596,9 +621,23 @@ static void slide_track(const long *l) {
         for (unsigned i = 0; i < EXIT_COUNT; i++) exits.layers[i].slide = -exits.layers[i].slide;
         slide.dir = dir;
     }
-    slide.p = p; slide.last = now;
+    int was_tracking = slide.tracking;
+    if (!was_tracking) { /* first MOVE: follow the fingers from where the slide is */
+        slide.p = slide_value(now); slide.v = 0.0; slide.tick = now;
+        slide.vp = p; slide.vt = now;
+    } else if (phase == WORKSPACE_TRACK_MOVE && now > slide.vt) {
+        double dt = (double)(now - slide.vt);
+        slide.v = dt > 50.0 ? 0.0 : 0.5 * slide.v + 0.5 * (p - slide.vp) / dt;
+        slide.vp = p; slide.vt = now;
+    } else if (phase != WORKSPACE_TRACK_MOVE && now - slide.last > 50) {
+        slide.v = 0.0; /* fingers rested before the release */
+    }
+    slide.target = p; slide.last = now;
     slide.tracking = phase == WORKSPACE_TRACK_MOVE;
-    if (!slide.tracking) slide_settle(now);
+    if (!slide.tracking) {
+        if (!was_tracking) slide.p = p;
+        slide_settle(now);
+    }
     dirty = full_dirty = 1;
 }
 /* True when an incoming slide image stands in for window id. */
@@ -1173,7 +1212,7 @@ static int exit_layer_from(Win *w, long long now, ExitLayer *layer) {
         opening_alpha(w, animation_value(&w->opening, w->id, w->generation, now));
     layer->dim = win_dim(w);
     layer->shaped = w->shaped; layer->nclip = (unsigned)w->n_clip;
-    layer->bw = w->bw;
+    layer->bw = w->bw; layer->argb = w->depth == 32;
     layer->radius = win_rounded(w) ? corner_radius(layer->width, layer->height) : 0;
     for (unsigned i = 0; i < layer->nclip; i++) {
         layer->clip[i].x = w->clip_rects[i].x;
@@ -1260,10 +1299,12 @@ static void ws_admit(long long now) {
     /* Slide: a higher workspace comes in from the right. A reversal turns
      * the running slide around from where it is. */
     int dir = !opt_ws_slide ? 0 : ws_scene.to > ws_scene.from ? 1 : -1;
-    double p0 = 0.0;
+    double p0 = 0.0, v0 = 0.0;
     if (dir && ws_scene.reverse && slide.active) {
         dir = -slide.dir;
         p0 = 1.0 - slide_value(now);
+        /* A cancelled swipe goes back at finger speed. */
+        if (slide.tracking && now - slide.last <= 50) v0 = -slide.v;
     }
     uint32_t sequence = ws_scene.sequence, from = ws_scene.from, to = ws_scene.to;
     for (uint32_t i = 0; i < ws_scene.count; i++) {
@@ -1287,7 +1328,7 @@ static void ws_admit(long long now) {
         for (Win *w = wins; w; w = w->next) if (w->mapped) w->slide_epoch = ws_slide_epoch;
         slide.active = 1; slide.dir = dir; slide.sequence = sequence;
         slide.from = from; slide.to = to;
-        slide.p = p0; slide.last = now;
+        slide.p = p0; slide.v = v0; slide.last = now;
         slide_settle(now);
         /* A TRACK that came before the scene started. */
         if (track_msg.sequence == sequence) {
@@ -1617,9 +1658,11 @@ static Picture alpha_mask(double a) {
 /* ---- rounded corners ---- */
 /* Corner coverage masks (A8, 2r x 2r, circles centered at (r, r)), built on
  * the CPU once each. kind 0: inside radius ri; 1: inside r but outside ri (the
- * border arc); 2: shadow outside ri (all shadow layers, as alpha).
+ * border arc); 2: shadow outside ri (all shadow layers, as alpha); 3 and 4:
+ * like 0 with a stronger (3) or weaker (4) edge, so a thin border arc drawn
+ * between them looks as heavy as the straight border.
  * spic holds the mask times a fading window alpha. */
-#define CORNER_MASKS 16
+#define CORNER_MASKS 32
 static struct { int r, ri, kind; Pixmap pix, spix; Picture pic, spic; } cmasks[CORNER_MASKS];
 static Pixmap border_pix = None;  /* 1x1 repeat: sampled window border color */
 static Picture border_pict = None;
@@ -1657,9 +1700,12 @@ static Picture corner_mask(int r, int ri, int kind, double a) {
                         if (px * px + ly * ly <= lr * lr) keep *= 1.0 - shadow_layers[i].alpha / 65535.0;
                     }
                     cov += in_ri ? 0.0 : 1.0 - keep;
-                } else if (kind == 0 ? in_ri : in_r && !in_ri) cov += 1.0;
+                } else if (kind == 1 ? in_r && !in_ri : in_ri) cov += 1.0;
             }
-            data[(size_t)y * (size_t)d + (size_t)x] = (unsigned char)(cov * 255.0 / 64.0 + 0.5);
+            cov /= 64.0;
+            if (kind == 3) cov += 0.5 * cov * (1.0 - cov);
+            else if (kind == 4) cov -= 0.5 * cov * (1.0 - cov);
+            data[(size_t)y * (size_t)d + (size_t)x] = (unsigned char)(cov * 255.0 + 0.5);
         }
         XImage *img = XCreateImage(dpy, DefaultVisual(dpy, screen), 8, ZPixmap, 0,
             (char *)data, (unsigned)d, (unsigned)d, 8, d);
@@ -1813,12 +1859,41 @@ static void clip_body(int x, int y, int w, int h, int r) {
     XRenderSetPictureClipRectangles(dpy, back_pict, 0, 0, out, m);
 }
 static const int corner_qx[4] = {0, 1, 0, 1}, corner_qy[4] = {0, 0, 1, 1};
-/* The 4 corners through circle masks. With a border, the content fills the
- * inner circle and the border color (sampled on the left edge) fills the arc
- * between the two circles, so neither shows through the other while fading. */
+/* 1x1 picture of the window border color, sampled on the left edge. */
+static Picture border_color(Picture src, int h) {
+    if (border_pict == None) {
+        XRenderPictFormat *argb = XRenderFindStandardFormat(dpy, PictStandardARGB32);
+        XRenderPictureAttributes pa = {0};
+        pa.repeat = RepeatNormal;
+        border_pix = argb ? XCreatePixmap(dpy, root, 1, 1, 32) : None;
+        if (border_pix) border_pict = XRenderCreatePicture(dpy, border_pix, argb, CPRepeat, &pa);
+    }
+    if (border_pict)
+        XRenderComposite(dpy, PictOpSrc, src, None, border_pict, 0, h / 2, 0, 0, 0, 0, 1, 1);
+    return border_pict;
+}
+/* The 4 corners through circle masks; the border color fills the arc.
+ * Solid windows: the border disk goes under the content. */
 static void paint_corners(Picture src, int x, int y, int w, int h, int bw, int r,
-                          double a, double dimf) {
+                          double a, double dimf, int argb) {
     int ri = bw <= 0 ? r : bw >= r ? 0 : r - bw;
+    if (a >= 0.999 && !argb && ri > 0 && ri < r) {
+        Picture disk = corner_mask(r, r, 3, 1.0), inner = corner_mask(r, ri, 4, 1.0);
+        Picture bc = disk && inner ? border_color(src, h) : None;
+        Picture blk = dimf < 1.0 ? alpha_mask(1.0 - dimf) : None;
+        for (int k = 0; k < 4 && bc; k++) {
+            int cx = corner_qx[k] ? w - r : 0, cy = corner_qy[k] ? h - r : 0;
+            int mx = corner_qx[k] * r, my = corner_qy[k] * r;
+            XRenderComposite(dpy, PictOpOver, bc, disk, back_pict, 0, 0, mx, my,
+                x + cx, y + cy, (unsigned)r, (unsigned)r);
+            XRenderComposite(dpy, PictOpOver, src, inner, back_pict, cx, cy, mx, my,
+                x + cx, y + cy, (unsigned)r, (unsigned)r);
+            if (blk)
+                XRenderComposite(dpy, PictOpOver, blk, disk, back_pict, 0, 0, mx, my,
+                    x + cx, y + cy, (unsigned)r, (unsigned)r);
+        }
+        if (bc) return;
+    }
     Picture body = corner_mask(r, ri, 0, a);
     for (int k = 0; k < 4; k++) {
         int cx = corner_qx[k] ? w - r : 0, cy = corner_qy[k] ? h - r : 0;
@@ -1831,16 +1906,8 @@ static void paint_corners(Picture src, int x, int y, int w, int h, int bw, int r
     }
     if (!body) return;
     if (ri < r) {
-        if (border_pict == None) {
-            XRenderPictFormat *argb = XRenderFindStandardFormat(dpy, PictStandardARGB32);
-            XRenderPictureAttributes pa = {0};
-            pa.repeat = RepeatNormal;
-            border_pix = argb ? XCreatePixmap(dpy, root, 1, 1, 32) : None;
-            if (border_pix) border_pict = XRenderCreatePicture(dpy, border_pix, argb, CPRepeat, &pa);
-        }
-        Picture arc = border_pict ? corner_mask(r, ri, 1, a) : None;
-        if (arc)
-            XRenderComposite(dpy, PictOpSrc, src, None, border_pict, 0, h / 2, 0, 0, 0, 0, 1, 1);
+        Picture arc = corner_mask(r, ri, 1, a);
+        if (arc && !border_color(src, h)) arc = None;
         for (int k = 0; k < 4 && arc; k++)
             XRenderComposite(dpy, PictOpOver, border_pict, arc, back_pict, 0, 0,
                 corner_qx[k] * r, corner_qy[k] * r,
@@ -1950,7 +2017,7 @@ static void paint_exits(Window before, long long now, unsigned char *drawn, int 
                 s->picture, back_pict, 0, 0, 0, 0, x, y, (unsigned)fw, (unsigned)fh);
         back_clip_reset();
         if (r && !s->shaped)
-            paint_corners(s->picture, x, y, fw, fh, bw, r, a, s->dim);
+            paint_corners(s->picture, x, y, fw, fh, bw, r, a, s->dim, s->argb);
     }
 }
 
@@ -2249,7 +2316,7 @@ static void repaint(void) {
         }
         if (had_clip)
             back_clip_reset(); /* trả clip về hộp damage (hoặc None) */
-        if (rr) paint_corners(draw_pict, dx, dy, fw, fh, bw2, rr, a, dimf);
+        if (rr) paint_corners(draw_pict, dx, dy, fw, fh, bw2, rr, a, dimf, w->depth == 32);
         if (sc != 1.0) scale_pict(draw_pict, 1.0);
         /* closing_detach drains async X errors before it takes these references. */
         if ((opt_close_ms > 0 || opt_workspace_ms > 0 || opt_overview_ms > 0) &&

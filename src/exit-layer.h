@@ -24,6 +24,7 @@ typedef struct {
     int slide;     /* workspace slide direction (-1, 1), 0 = crossfade */
     int overview;  /* overview fade-out, drawn above everything */
     int radius, bw; /* rounded corners (0 = square) and border width */
+    int argb;       /* depth 32: may have see-through pixels */
     double alpha, dim;
     Animation animation;
 } ExitLayer;
