@@ -97,6 +97,7 @@ static unsigned nfav = 0, capfav = 0, npower = 0, cappower = 0;
 
 /* theme read from the daniwm config (run.config `font` may override) */
 static unsigned long T_BG = DEF_BG, T_FG = DEF_FG, T_ACC = DEF_ACC, T_DIM = DEF_DIM;
+static int T_WALL; /* wallpaper_colors in the daniwm config */
 static char T_FONT[256] = "";
 
 /* ---- X ---- */
@@ -330,8 +331,28 @@ static void load_wm_theme(void) {
         else if (!strcmp(k, "bar_acc") && parse_hex(v, &h)) T_ACC = h;
         else if (!strcmp(k, "bar_dim") && parse_hex(v, &h)) T_DIM = h;
         else if (!strcmp(k, "font") && *v) snprintf(T_FONT, sizeof(T_FONT), "%.255s", v);
+        else if (!strcmp(k, "wallpaper_colors")) {
+            if (!strcasecmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on")) T_WALL = 1;
+            else if (!strcasecmp(v, "0") || !strcasecmp(v, "false") || !strcasecmp(v, "no") || !strcasecmp(v, "off")) T_WALL = 0;
+        }
     }
     fclose(f);
+}
+/* wallpaper colors from daniwm (wallpaper_colors = 1): bg fg acc dim */
+static void load_wm_palette(void) {
+    Atom a = XInternAtom(dpy, "_DANIWM_PALETTE", True), rt;
+    int rf; unsigned long n = 0, extra = 0;
+    unsigned char *data = NULL;
+    if (!T_WALL || a == None) return;
+    if (XGetWindowProperty(dpy, RootWindow(dpy, screen), a, 0, 4, False, XA_CARDINAL,
+            &rt, &rf, &n, &extra, &data) != Success || !data)
+        return;
+    if (rt == XA_CARDINAL && rf == 32 && n == 4) {
+        unsigned long *v = (unsigned long *)data;
+        T_BG = v[0] & 0xffffff; T_FG = v[1] & 0xffffff;
+        T_ACC = v[2] & 0xffffff; T_DIM = v[3] & 0xffffff;
+    }
+    XFree(data);
 }
 static int valid_run_number(const char *key, const char *value) {
     static const struct { const char *key; long min, max; } limits[] = {
@@ -2245,6 +2266,7 @@ int main(int argc, char **argv) {
     dpy = XOpenDisplay(NULL);
     if (!dpy) { fprintf(stderr, "dani-run: cannot open display\n"); return 1; }
     screen = DefaultScreen(dpy);
+    load_wm_palette();
     {
         int sw = DisplayWidth(dpy, screen), sh = DisplayHeight(dpy, screen);
         if (mode == MODE_DRUN || mode == MODE_CALC) {

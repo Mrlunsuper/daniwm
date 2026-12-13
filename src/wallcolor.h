@@ -12,7 +12,8 @@ typedef struct {
 /* Pure: 0xRRGGBB samples in, palette out. */
 void wallcolor_palette(const unsigned long *px, size_t n, WallPalette *out);
 
-/* Overwrite the color globals from the root wallpaper. 1 = applied. */
+/* Overwrite the color globals from the root wallpaper and publish them
+ * in _DANIWM_PALETTE for dani-run. 1 = applied. */
 int wallcolor_apply(void);
 
 /* 1 if the key is a color key that wallpaper_keep accepts. */

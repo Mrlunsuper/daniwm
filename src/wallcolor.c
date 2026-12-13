@@ -149,6 +149,14 @@ int wallcolor_is_atom(Atom a) {
     return a == a_rootpmap;
 }
 
+/* Share the bar colors with dani-run: _DANIWM_PALETTE = bg fg acc dim. */
+static void publish(void) {
+    Atom a = XInternAtom(dpy, "_DANIWM_PALETTE", False);
+    if (!WALLPAPER_COLORS) { XDeleteProperty(dpy, root, a); return; }
+    long v[4] = { (long)BAR_BG, (long)BAR_FG, (long)BAR_ACC, (long)BAR_DIM };
+    XChangeProperty(dpy, root, a, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 4);
+}
+
 static Pixmap root_pixmap(void) {
     Atom rt; int rf; unsigned long n = 0, extra = 0;
     unsigned char *data = NULL;
@@ -162,7 +170,7 @@ static Pixmap root_pixmap(void) {
     return pm;
 }
 
-int wallcolor_apply(void) {
+static int apply(void) {
     if (!WALLPAPER_COLORS) return 0;
     Pixmap pm = root_pixmap();
     if (pm == None) return 0;
@@ -221,6 +229,12 @@ int wallcolor_apply(void) {
         if (map[i].set) *map[i].set = 1;
     }
     return 1;
+}
+
+int wallcolor_apply(void) {
+    int ok = apply();
+    publish();
+    return ok;
 }
 
 int wallcolor_key_ok(const char *key) {
