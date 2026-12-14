@@ -192,16 +192,10 @@ bind = mod+1:ws1
 bind = mod+2:ws2
 bind = mod+3:ws3
 bind = mod+4:ws4
-bind = mod+5:ws5
-bind = mod+6:ws6
-bind = mod+7:ws7
 bind = mod+Shift+1:mv1
 bind = mod+Shift+2:mv2
 bind = mod+Shift+3:mv3
 bind = mod+Shift+4:mv4
-bind = mod+Shift+5:mv5
-bind = mod+Shift+6:mv6
-bind = mod+Shift+7:mv7
 
 # hệ thống
 bind = mod+Shift+r:reload_config
