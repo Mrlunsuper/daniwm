@@ -35,6 +35,7 @@
 #include <X11/extensions/Xdamage.h>
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/shape.h>
+#include <X11/extensions/sync.h>
 #include <X11/extensions/Xrender.h>
 #ifdef WITH_XPRESENT
 #include <X11/extensions/Xpresent.h>
@@ -155,6 +156,11 @@ static int render_errbase = 0;
 
 /* shape ext (bounding shape cho shaped window) */
 static int shape_ok = 0, shape_event = 0;
+
+/* sync ext: GTK frame counter, to show a new window at its first frame */
+static int sync_ok = 0;
+static Atom A_SYNC_COUNTER; /* _NET_WM_SYNC_REQUEST_COUNTER */
+#define FIRST_FRAME_WAIT_MS 200
 
 /* present ext (hardware vsync). present_ok luôn 0 khi build không có
  * XPresent -> mọi frame đi qua XCopyArea (cùng cấu trúc rẽ nhánh). */
@@ -290,6 +296,9 @@ struct Win {
     long long born;      /* ms, shape rechecks (separate from fade lifecycle) */
     uint64_t generation;
     Animation opening;
+    XSyncCounter frame_counter; /* GTK extended frame counter */
+    long long frame_start;      /* its value at map */
+    long long frame_wait;       /* ms deadline; 0 = not waiting */
     Pixmap layout_pixmap;
     Picture layout_pict;
     int layout_x, layout_y, layout_target_x, layout_target_y;
@@ -556,6 +565,47 @@ static void opening_start(Win *w, long long now) {
     if (win_fades(w))
         animation_start(&w->opening, w->id, w->generation, now,
             (unsigned)(w->overview ? opt_overview_ms : opt_fade_ms));
+}
+
+/* Value of a sync counter, or -1 on error. */
+static long long frame_read(XSyncCounter c) {
+    XSyncValue v;
+    trap_errors();
+    Status ok = XSyncQueryCounter(dpy, c, &v);
+    if (untrap_errors() || !ok) return -1;
+    return ((long long)XSyncValueHigh32(v) << 32) | XSyncValueLow32(v);
+}
+/* New map: GTK keeps its extended frame counter odd while it draws a
+ * frame. Until that frame is done the pixmap holds what was behind. */
+static void first_frame_wait(Win *w, long long now) {
+    w->frame_wait = 0;
+    if (!sync_ok || w->override || w->overview) return;
+    Atom type; int format; unsigned long n = 0, extra = 0;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(dpy, w->id, A_SYNC_COUNTER, 0, 2, False, XA_CARDINAL,
+        &type, &format, &n, &extra, &data) == Success && type == XA_CARDINAL &&
+        format == 32 && n == 2) {
+        XSyncCounter c = (XSyncCounter)((unsigned long *)data)[1];
+        long long v = frame_read(c);
+        if (v >= 0 && (v & 1)) {
+            w->frame_counter = c;
+            w->frame_start = v;
+            w->frame_wait = now + FIRST_FRAME_WAIT_MS;
+        }
+    }
+    if (data) XFree(data);
+}
+/* 1 while the window waits for its first frame. The opening starts when
+ * the wait ends. */
+static int first_frame_pending(Win *w, long long now) {
+    if (!w->frame_wait) return 0;
+    if (now < w->frame_wait && frame_read(w->frame_counter) == w->frame_start) {
+        fading = 1; /* keep polling: the counter changes without an event */
+        return 1;
+    }
+    w->frame_wait = 0;
+    opening_start(w, now);
+    return 0;
 }
 
 static double ease_out_cubic(double t) { t = 1.0 - t; return 1.0 - t * t * t; }
@@ -1180,6 +1230,7 @@ static int should_shadow(const Win *w) {
  * 1 blit nền, không sai hình). */
 static int win_is_opaque(const Win *w, long long now) {
     if (w->layout.active || slide.active) return 0;
+    if (w->frame_wait) return 0; /* not drawn yet */
     if (w->depth == 32) return 0; /* ARGB: trong suốt từng pixel có thể */
     if (w->opacity != OPAQUE) return 0;
     if (w->shaped) return 0;
@@ -2101,8 +2152,13 @@ static void repaint(void) {
                 if (vs && !w->override) w->born = now_ms();
                 w->mapped = vs;
                 win_refresh_flags(w);
-                if (vs && !w->hide_reason) opening_start(w, now);
-                else animation_cancel(&w->opening);
+                if (vs && !w->hide_reason) {
+                    opening_start(w, now);
+                    first_frame_wait(w, now);
+                } else {
+                    animation_cancel(&w->opening);
+                    w->frame_wait = 0;
+                }
             } else if (w->pict == None) {
                 /* Configure đã invalidate pixmap ở event (không refresh ở
                  * đó để bão resize chỉ tốn 1 lần/frame): refresh tại đây */
@@ -2203,8 +2259,10 @@ static void repaint(void) {
             /* win_add starts later than this frame's now: such an effect
              * reads as already done and the window shows at full size. */
             opening_start(w, now);
+            first_frame_wait(w, now);
         }
         if (!w->mapped) continue; /* đã tươi sau pre-pass */
+        if (first_frame_pending(w, now)) continue;
         if (!w->layout.active && w->layout_pict && !w->layout_pending)
             layout_release(w);
         int layout_visual = w->layout.active && w->layout_pict != None;
@@ -2545,6 +2603,9 @@ int main(int argc, char **argv) {
         {
             int err3;
             shape_ok = XShapeQueryExtension(dpy, &shape_event, &err3);
+            int sev, serr, smaj, smin;
+            sync_ok = XSyncQueryExtension(dpy, &sev, &serr) &&
+                XSyncInitialize(dpy, &smaj, &smin);
             if (opt_verbose)
                 fprintf(stderr, "dani-comp: shape=%d\n", shape_ok);
         }
@@ -2575,6 +2636,7 @@ int main(int argc, char **argv) {
     }
 
     A_OPACITY = XInternAtom(dpy, "_NET_WM_WINDOW_OPACITY", False);
+    A_SYNC_COUNTER = XInternAtom(dpy, "_NET_WM_SYNC_REQUEST_COUNTER", False);
     A_ACTIVE = XInternAtom(dpy, "_NET_ACTIVE_WINDOW", False);
     A_WM_STATE = XInternAtom(dpy, "_NET_WM_STATE", False);
     A_WM_STATE_FS = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
@@ -2857,8 +2919,15 @@ int main(int argc, char **argv) {
                     /* A new overview replaces any old overview image. */
                     if (w->overview) for (unsigned i = 0; i < EXIT_COUNT; i++)
                         if (exits.layers[i].overview) exit_drop(&exits, i, exit_release);
-                    if (hidden) animation_cancel(&w->opening);
-                    else opening_start(w, opened ? opened : now_ms());
+                    if (hidden) {
+                        animation_cancel(&w->opening);
+                        w->frame_wait = 0;
+                    } else if (opened) {
+                        opening_start(w, opened);
+                    } else {
+                        opening_start(w, now_ms());
+                        first_frame_wait(w, now_ms());
+                    }
                 }
                 dirty = 1; stack_dirty = 1;
                 break;
@@ -2875,6 +2944,7 @@ int main(int argc, char **argv) {
                     closing_detach(w, now_ms());
                     w->mapped = 0;
                     animation_cancel(&w->opening);
+                    w->frame_wait = 0;
                     win_free_pix(w);
                 }
                 dirty = 1; stack_dirty = 1;
