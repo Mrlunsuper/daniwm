@@ -104,6 +104,7 @@ extern unsigned long C_BAR_BORDER; /* used when h_bar_border, else bar_sep */
 extern int h_bar_border;
 extern int BAR_ALPHA; /* bar background opacity 0..100 */
 extern int BAR_BLUR;  /* 1 = ask the compositor to blur behind the bar */
+extern int BAR_STATUS_BG; /* 1 = draw the capsule behind the status modules */
 extern int WALLPAPER_COLORS; /* 1 = bar/border colors from the wallpaper */
 extern char *WALLPAPER_KEEP; /* color keys that keep the config value */
 extern char *BAR_MODULES;  /* order+visibility: e.g. "cpu mem bat vol clock" */

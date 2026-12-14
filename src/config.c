@@ -276,7 +276,7 @@ void config_defaults(void) {
     C_URGENT = 0xeb6f92; C_SEP = 0; h_urgent = h_sep = 0; BAR_WS_STYLE = 2;
     BAR_TASK_STYLE = -1; BAR_RADIUS = -1; WALLPAPER_COLORS = 0;
     BAR_BORDER = BAR_EDGE_BOTTOM; BAR_BORDER_W = 1; C_BAR_BORDER = 0; h_bar_border = 0;
-    BAR_ALPHA = 100; BAR_BLUR = 0;
+    BAR_ALPHA = 100; BAR_BLUR = 0; BAR_STATUS_BG = 1;
     free(WALLPAPER_KEEP); WALLPAPER_KEEP = NULL;
     BAR_H = 24; WS_W = 46; BAR_WS_PAD = 12; ui_scale = 1.0f;
     BAR_GAP = 3;
@@ -436,6 +436,9 @@ static void parse_scalar(char *key, char *val) {
     } else if (!strcmp(key, "bar_blur")) {
         if (parse_bool(val, &b)) BAR_BLUR = b;
         else fprintf(stderr, "daniwm: bad bar_blur '%s' (want on|off)\n", val);
+    } else if (!strcmp(key, "bar_status_bg")) {
+        if (parse_bool(val, &b)) BAR_STATUS_BG = b;
+        else fprintf(stderr, "daniwm: bad bar_status_bg '%s' (want on|off)\n", val);
     } else if (!strcmp(key, "bar_task_pad") || !strcmp(key, "task_pad")) {
         v = strtol(val, NULL, 10);
         if (v >= 0 && v <= 32) BAR_TASK_PAD = (int)v;
@@ -965,7 +968,7 @@ void load_config(const char *path) {
             strcmp(k, "bar_show_tasks") && strcmp(k, "show_tasks") &&
             strcmp(k, "bar_task_w") && strcmp(k, "task_w") &&
             strcmp(k, "bar_task_pad") && strcmp(k, "task_pad") && strcmp(k, "bar_radius") && strcmp(k, "bar_border") && strcmp(k, "bar_border_w") &&
-            strcmp(k, "bar_border_color") && strcmp(k, "bar_alpha") && strcmp(k, "bar_blur") && strcmp(k, "wallpaper_colors") && strcmp(k, "wallpaper_keep") &&
+            strcmp(k, "bar_border_color") && strcmp(k, "bar_alpha") && strcmp(k, "bar_blur") && strcmp(k, "bar_status_bg") && strcmp(k, "wallpaper_colors") && strcmp(k, "wallpaper_keep") &&
             strcmp(k, "bar_ws_task_gap") && strcmp(k, "ws_task_gap") &&
             strcmp(k, "bar_task_gap") &&
             strcmp(k, "bar_h") && strcmp(k, "bar_gap") && strcmp(k, "ico_cpu") &&

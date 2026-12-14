@@ -34,6 +34,7 @@ unsigned long C_BAR_BORDER;
 int h_bar_border;
 int BAR_ALPHA = 100;
 int BAR_BLUR = 0;
+int BAR_STATUS_BG = 1;
 int WALLPAPER_COLORS = 0;
 char *WALLPAPER_KEEP = NULL;
 char *BAR_MODULES = NULL;

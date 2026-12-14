@@ -750,7 +750,7 @@ void drawbar(void) {
     for (int i = 0; i < nsegs; i++)
         right_w += bar_iconw(segs[i].icon) + (segs[i].val[0] ? icon_gap : 0) + bar_textw(segs[i].val);
     if (nright > 1) right_w += (nright - 1) * mid_w;
-    int cap_pad = nright > 0 ? S(12) : 0; /* status capsule inner padding */
+    int cap_pad = nright > 0 && BAR_STATUS_BG ? S(12) : 0; /* status capsule inner padding */
     right_w += 2 * cap_pad;
     if (trayw > 0) right_w += mid_w; /* separator between clock and tray */
 
