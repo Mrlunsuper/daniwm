@@ -2514,6 +2514,8 @@ int main(int argc, char **argv) {
     int do_list = 0;
     setlocale(LC_ALL, "");
     setlocale(LC_NUMERIC, "C"); /* calc: strtod/printf always use '.' */
+    /* Read XMODIFIERS (e.g. @im=fcitx or @im=ibus), so XOpenIM finds the input method. */
+    if (!XSetLocaleModifiers("")) XSetLocaleModifiers("@im=none");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--fav")) mode = MODE_FAV;
         else if (!strcmp(argv[i], "--power")) mode = MODE_POWER;
@@ -2622,8 +2624,16 @@ int main(int argc, char **argv) {
         XMapWindow(dpy, win);
         xim = XOpenIM(dpy, NULL, NULL, NULL);
         if (xim) {
-            xic = XCreateIC(xim, XNInputStyle,
-                XIMPreeditNothing | XIMStatusNothing, XNClientWindow, win, NULL);
+            xic = XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                XNClientWindow, win, XNFocusWindow, win, NULL);
+        }
+        if (xic) {
+            /* the input method may need more events than ours; it gets keys only with focus */
+            long im_mask = 0;
+            if (!XGetICValues(xic, XNFilterEvents, &im_mask, NULL))
+                XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask |
+                    PointerMotionMask | im_mask);
+            XSetICFocus(xic);
         }
         /* grab keyboard: let our WM pass (daniwm never grabs override windows) */
         int grabbed = 0;
