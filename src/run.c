@@ -2156,8 +2156,9 @@ static const char *text_tail(const char *s, int maxw) {
     }
     return p;
 }
-/* Draw s wrapped at spaces to maxw, at most max_lines lines; "..." if cut. */
-static void draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int max_lines, const char *s) {
+/* Draw s wrapped at spaces to maxw, at most max_lines lines; "..." if cut.
+ * Returns the number of lines drawn. */
+static int draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int max_lines, const char *s) {
     char line[1024];
     int nl = 0;
     while (*s && nl < max_lines) {
@@ -2187,6 +2188,7 @@ static void draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int max_li
         if (*s && nl == max_lines)
             runs_draw(NULL, c, x + runs_w(NULL, line) + 4, y + (nl - 1) * lh, "...");
     }
+    return nl;
 }
 
 /* ============ draw ============ */
@@ -2298,16 +2300,28 @@ static void draw(void) {
         int ty = top + (f_main ? f_main->ascent : 14);
         int lines = (HH - footer_h - opt_pad_b - 4 - top) / lh;
         char wait[64];
+        int used;
         if (lines < 1) lines = 1;
-        if (tr_state == TR_DONE) {
-            draw_wrapped(&c_fg, 20, ty, WW - 40, lh, lines, tr_buf);
-        } else if (tr_state == TR_FAIL) {
-            draw_wrapped(&c_acc, 20, ty, WW - 40, lh, lines, tr_msg);
-        } else if (tr_state == TR_BUSY) {
-            snprintf(wait, sizeof(wait), "translating\xe2\x80\xa6 %ds", (int)(time(NULL) - tr_start));
-            runs_draw(NULL, &c_dim, 20, ty, wait);
-        } else if (qlen) {
-            draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines, query);
+        if (tr_state == TR_IDLE) {
+            if (qlen) draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines, query);
+        } else {
+            /* original on top (at most half), a rule, then the result */
+            used = qlen ? draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines / 2 > 0 ? lines / 2 : 1, query) : 0;
+            if (used) {
+                XSetForeground(dpy, gc, c_div.pixel);
+                XFillRectangle(dpy, win, gc, 20, top + used * lh + lh / 2, (unsigned)(WW - 40), 1);
+                used++;
+            }
+            ty += used * lh;
+            lines = lines - used > 0 ? lines - used : 1;
+            if (tr_state == TR_DONE) {
+                draw_wrapped(&c_fg, 20, ty, WW - 40, lh, lines, tr_buf);
+            } else if (tr_state == TR_FAIL) {
+                draw_wrapped(&c_acc, 20, ty, WW - 40, lh, lines, tr_msg);
+            } else {
+                snprintf(wait, sizeof(wait), "translating\xe2\x80\xa6 %ds", (int)(time(NULL) - tr_start));
+                runs_draw(NULL, &c_dim, 20, ty, wait);
+            }
         }
     } else {
         int per = opt_cols * opt_lines;
