@@ -200,7 +200,7 @@
       <div class="card"><h4>Agent code</h4><p>Đọc, tìm, ghi, sửa file và chạy <code>bash</code> trong thư mục làm việc, cho đến khi xong việc.</p></div>
       <div class="card"><h4>Xác nhận gọn</h4><p>Đọc file tự chạy. Ghi file hiện diff màu rồi hỏi <kbd>y</kbd>/<kbd>n</kbd>/<kbd>a</kbd>. <kbd>a</kbd> = luôn cho phép trong phiên.</p></div>
       <div class="card"><h4>Hiển thị đẹp</h4><p>Markdown stream có màu, code block, mỗi tool call một dòng gọn, spinner khi chờ.</p></div>
-      <div class="card"><h4>Nhập liệu dễ</h4><p>Paste nhiều dòng được giữ nguyên, <code>\</code> để xuống dòng, <code>/edit</code> mở <code>$EDITOR</code>.</p></div>
+      <div class="card"><h4>Nhập liệu dễ</h4><p>Paste nhiều dòng được giữ nguyên, <code>\</code> để xuống dòng, <code>/edit</code> mở <code>$EDITOR</code>. <kbd>Ctrl</kbd>+<kbd>V</kbd> gửi ảnh trong clipboard.</p></div>
       <div class="card"><h4>Không treo</h4><p><kbd>Ctrl</kbd>+<kbd>C</kbd> hủy lượt đang chạy, không thoát. Lệnh có timeout, kill cả process group.</p></div>
       <div class="card"><h4>BYOK</h4><p>OpenAI, DeepSeek, OpenRouter, Ollama, LM Studio… mọi endpoint OpenAI-compatible.</p></div>
       <div class="card"><h4>AGENTS.md</h4><p>Quy tắc riêng của dự án trong <code>AGENTS.md</code> được thêm vào system prompt.</p></div>
@@ -267,6 +267,7 @@ dani-ai --yolo                <span class="c"># không hỏi xác nhận (cẩn 
         <tr><td><code>/resume</code></td><td>Mở lại một phiên đã lưu của thư mục này</td></tr>
         <tr><td><code>/auto</code></td><td>Bật/tắt tự động đồng ý ghi file và chạy lệnh</td></tr>
         <tr><td><code>/edit</code></td><td>Viết prompt trong <code>$EDITOR</code></td></tr>
+        <tr><td><code>/paste</code></td><td>Đính kèm ảnh trong clipboard vào câu hỏi tiếp theo (hoặc <kbd>Ctrl</kbd>+<kbd>V</kbd>)</td></tr>
         <tr><td><code>/help</code>, <code>/quit</code></td><td>Trợ giúp, thoát (hoặc <kbd>Ctrl</kbd>+<kbd>D</kbd>)</td></tr>
       </tbody>
     </table>

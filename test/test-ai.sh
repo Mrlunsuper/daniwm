@@ -58,6 +58,8 @@ class H(BaseHTTPRequestHandler):
         msgs = json.loads(body)["messages"]
         last = msgs[-1]
         user = [m for m in msgs if m["role"] == "user"][-1]["content"]
+        if isinstance(user, list):
+            user = " ".join(x.get("text", "") for x in user)
         if last["role"] == "tool":
             return self.stream([{"content": "TOOL_RESULT: " + last["content"]}])
         if "FAIL401" in user:
@@ -309,6 +311,39 @@ EOF
 rm -rf "$ROOT/__pycache__"
 check "markdown: bold, code, fence, bullet, no escapes" \
     'echo "$out" | grep -q "1;35mTitle" && echo "$out" | grep -q "0;1mbold" && echo "$out" | grep -q "33mcode" && echo "$out" | grep -q "─── py" && echo "$out" | grep -q "• item" && ! echo "$out" | grep -q "\*\*" && ! echo "$out" | grep -q "x1b\\[31m"' "$out"
+
+# Ctrl+V in the REPL attaches the clipboard image (fake xclip, so no X needed).
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/xclip" <<'EOF'
+#!/bin/sh
+case "$*" in *TARGETS*) printf 'TARGETS\nUTF8_STRING\nimage/png\n' ;; *) printf 'PNGDATA' ;; esac
+EOF
+chmod +x "$TMP/bin/xclip"
+out=$(PATH="$TMP/bin:$PATH" WAYLAND_DISPLAY= TERM=xterm python3 - "$AI" <<'EOF'
+import os, pty, signal, sys, time
+signal.alarm(20)  # never hang the suite
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("python3", ["python3", sys.argv[1]])
+def wait_for(text):
+    buf = b""
+    while text not in buf:
+        buf += os.read(fd, 4096)
+wait_for(b"\xe2\x80\xba")  # the prompt
+os.write(fd, b"FAIL401 \x16\r")
+wait_for(b"bad key")
+time.sleep(0.3)
+os.write(fd, b"what is this \x16\r")
+wait_for(b"world")
+time.sleep(0.3)
+os.write(fd, b"\x04")
+os.waitpid(pid, 0)
+print("REPL done")
+EOF
+)
+f=$(ls -t "$TMP/state/dani-ai/sessions/"*.json | head -1)
+check "Ctrl+V sends the clipboard image" 'grep -q "\"what is this \[image\] \"" "$TMP/last.json" && grep -q "data:image/png;base64,UE5HREFUQQ==" "$TMP/last.json"' "$out $(head -c 600 "$TMP/last.json")"
+check "a rejected image is dropped, its text is kept" '[ "$(grep -o "\"type\": \"image_url\"" "$f" | wc -l)" = 1 ] && grep -q "\"content\": \"FAIL401 \[image\] \"" "$f"' "$(head -c 600 "$f")"
 
 echo "---"
 echo "$pass PASS, $fail FAIL"

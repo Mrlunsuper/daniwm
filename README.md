@@ -577,7 +577,23 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 - Ctrl+C khi model dang tra loi hoac lenh dang chay: huy luot do, khong thoat.
   Ctrl+D hoac `/quit` de thoat.
 - Lenh: `/model` (chon tu danh sach API, hoac `/model TEN`), `/cd DIR`,
-  `/clear`, `/resume`, `/auto`, `/edit`, `/help`.
+  `/clear`, `/resume`, `/auto`, `/edit`, `/paste`, `/help`.
+
+### Gui anh
+
+- Copy anh (vi du chup man hinh), roi bam `Ctrl+V` trong prompt: dong co them
+  chu `[image]`. Khi bam Enter, anh trong clipboard duoc gui cung cau hoi.
+- `/paste`: dinh kem anh trong clipboard ngay luc go lenh. Anh di cung cau hoi
+  tiep theo. Dung cach nay de gui nhieu anh khac nhau trong mot cau hoi.
+- Can `xclip` (X11) hoac `wl-paste` (Wayland). Ho tro PNG, JPEG, WebP, GIF,
+  toi da 20 MB.
+- Model phai doc duoc anh (vision). Neu khong, API bao loi. Khi luot co anh
+  bi loi, anh khong duoc giu lai trong phien (text van giu). Paste lai de thu
+  lai.
+- Moi luot sau trong phien gui lai tat ca anh cu, nen ton them token.
+- Sau khi hoi ve anh, go `/clear` truoc khi doi sang model khong doc duoc anh.
+  Neu khong, moi luot sau deu bao loi API.
+- Anh duoc luu trong file phien (base64), nen file phien co the lon.
 
 ### Tools va xac nhan
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """dani-ai: a small coding agent for the terminal (OpenAI-compatible API, BYOK)."""
 import argparse
+import base64
 import difflib
 import fnmatch
 import http.client
@@ -39,6 +40,9 @@ READ_MAX = 10 * 1024 * 1024  # bytes read_file and edits may load
 SCAN_MAX = 50000          # files one glob/grep may scan
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 SECRET_ENV = ("DANI_AI_API_KEY",)
+IMAGE_TAG = "[image]"       # Ctrl+V types this; Enter attaches the clipboard image
+IMAGE_MAX = 20 * 1024 * 1024
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 # Commands that can run other commands: "always" approves only the exact command.
 WRAPPERS = {"env", "xargs", "find", "sh", "bash", "zsh", "dash", "sudo", "doas", "nice", "nohup",
             "timeout", "exec", "eval", "command", "watch", "python", "python3", "perl", "ruby",
@@ -327,6 +331,38 @@ def read_key(prompt, choices):
             termios.tcsetattr(fd, termios.TCSADRAIN, old)
     finally:
         os.close(fd)
+
+
+def clipboard_image():
+    """Read the image in the clipboard. Returns a data URL."""
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        list_cmd, get_cmd = ["wl-paste", "--list-types"], ["wl-paste", "--no-newline", "--type"]
+    elif shutil.which("xclip"):
+        list_cmd = ["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"]
+        get_cmd = ["xclip", "-selection", "clipboard", "-o", "-t"]
+    else:
+        raise AIError("cannot read the clipboard: install xclip (X11) or wl-clipboard (Wayland)")
+    try:
+        types = subprocess.run(list_cmd, capture_output=True, timeout=5).stdout.decode(
+            "utf-8", "replace").split()
+        mime = next((t for t in IMAGE_TYPES if t in types), None)
+        if not mime:
+            raise AIError("no image in the clipboard")
+        data = subprocess.run(get_cmd + [mime], capture_output=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise AIError("cannot read the clipboard: %s" % e)
+    if not data:
+        raise AIError("no image in the clipboard")
+    if len(data) > IMAGE_MAX:
+        raise AIError("image too large (%d MB)" % (len(data) >> 20))
+    return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii"))
+
+
+def text_of(content):
+    """Text of a message content: a string, or a list of parts."""
+    if isinstance(content, list):
+        return " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return content or ""
 
 
 def show_diff(old, new):
@@ -864,6 +900,7 @@ class Agent:
 
     # ---- session
     def new_session(self):
+        self.images = []  # data URLs for the next user message
         self.sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + os.urandom(2).hex()
         self.created = time.time()
         self.messages = [{"role": "system", "content": self.system_prompt()}]
@@ -885,7 +922,7 @@ class Agent:
     def save(self):
         if len(self.messages) < 2:
             return
-        title = next((m["content"] for m in self.messages if m["role"] == "user"), "")
+        title = text_of(next((m["content"] for m in self.messages if m["role"] == "user"), ""))
         obj = {"id": self.sid, "cwd": os.getcwd(), "model": self.api.model, "created": self.created,
                "updated": time.time(), "title": title.strip().splitlines()[0][:80] if title.strip() else "",
                "messages": self.messages[1:]}
@@ -923,9 +960,14 @@ class Agent:
     def tool_specs(self):
         return BUILTIN_TOOLS + [t["spec"] for t in self.custom.values()]
 
-    def turn(self, text):
+    def turn(self, text, images=()):
         """Run one user turn: model replies and tool calls until the model stops."""
-        self.messages.append({"role": "user", "content": text})
+        content = text
+        if images:
+            content = [{"type": "text", "text": text}] + [
+                {"type": "image_url", "image_url": {"url": url}} for url in images]
+        user_msg = {"role": "user", "content": content}
+        self.messages.append(user_msg)
         try:
             for _ in range(MAX_ROUNDS):
                 msg = self.reply()
@@ -948,6 +990,9 @@ class Agent:
             out()
             warn("cancelled")
         except Exception:
+            if images and self.messages[-1] is user_msg:
+                user_msg["content"] = text  # a rejected image must not break the next turns
+                warn("the image was not kept in the session; paste it again to retry")
             self.repair()
             raise
         finally:
@@ -1043,6 +1088,7 @@ COMMANDS = {
     "/resume": "open a saved session of this directory",
     "/auto": "turn auto-approve for edits and commands on or off",
     "/edit": "write the prompt in $EDITOR",
+    "/paste": "attach the clipboard image to the next message (or press Ctrl+V)",
     "/quit": "exit (or Ctrl+D)",
 }
 
@@ -1052,8 +1098,14 @@ def prompt_text(text):
     return "\001\033[1;32m\002%s\001\033[0m\002" % text if UI.color else text
 
 
-def read_prompt():
-    line = input(prompt_text("› "))
+def read_prompt(prefill=""):
+    if prefill and readline:
+        readline.set_startup_hook(lambda: readline.insert_text(prefill))
+    try:
+        line = input(prompt_text("› "))
+    finally:
+        if readline:
+            readline.set_startup_hook(None)
     while line.endswith("\\"):
         line = line[:-1] + "\n" + input(prompt_text("· "))
     return line
@@ -1088,7 +1140,7 @@ def banner(agent):
         warn("You are in your home directory. Use /cd DIR to work in a project.")
     if agent.perms.yolo:
         warn("--yolo: edits and commands run without asking.")
-    out(paint("2", "/help for commands · end a line with \\ for a new line"))
+    out(paint("2", "/help for commands · end a line with \\ for a new line · Ctrl+V pastes an image"))
 
 
 def short_home(path):
@@ -1143,6 +1195,13 @@ def command(agent, text):
     elif cmd == "/auto":
         agent.perms.auto = not agent.perms.auto
         out(paint("2", "auto-approve: " + ("on" if agent.perms.auto else "off")))
+    elif cmd == "/paste":
+        try:
+            agent.images.append(clipboard_image())
+        except AIError as e:
+            warn(str(e))
+            return None
+        out(paint("2", "image %d attached; it goes with your next message" % len(agent.images)))
     elif cmd == "/edit":
         text = editor_prompt()
         if text:
@@ -1171,16 +1230,18 @@ def setup_readline():
 
     readline.set_completer(complete)
     readline.parse_and_bind("tab: complete")
+    readline.parse_and_bind('"\\C-v": "%s "' % IMAGE_TAG)
     return history
 
 
 def repl(agent):
     history = setup_readline()
     banner(agent)
+    prefill = ""
     try:
         while True:
             try:
-                text = read_prompt()
+                text, prefill = read_prompt(prefill), ""
             except KeyboardInterrupt:
                 out()
                 continue
@@ -1195,8 +1256,16 @@ def repl(agent):
                     break
                 if not text:
                     continue
+            if IMAGE_TAG in text:
+                try:
+                    agent.images.append(clipboard_image())
+                except AIError as e:
+                    warn(str(e) + "; your text is kept, edit it and press Enter")
+                    prefill = text
+                    continue
+            images, agent.images = agent.images, []
             try:
-                agent.turn(text)
+                agent.turn(text, images)
             except AIError as e:
                 warn(str(e))
             except Exception as e:  # keep the session alive on unexpected data
