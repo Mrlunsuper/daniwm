@@ -62,6 +62,8 @@ class H(BaseHTTPRequestHandler):
             user = " ".join(x.get("text", "") for x in user)
         if last["role"] == "tool":
             return self.stream([{"content": "TOOL_RESULT: " + last["content"]}])
+        if msgs[0]["content"].startswith("You are a translator"):
+            return self.stream([{"content": "Xin "}, {"content": "chào (" + user + ")\n"}])
         if "FAIL401" in user:
             return self.send(401, {"error": {"message": "bad key"}})
         if "RETRY503" in user:
@@ -311,6 +313,12 @@ EOF
 rm -rf "$ROOT/__pycache__"
 check "markdown: bold, code, fence, bullet, no escapes" \
     'echo "$out" | grep -q "1;35mTitle" && echo "$out" | grep -q "0;1mbold" && echo "$out" | grep -q "33mcode" && echo "$out" | grep -q "─── py" && echo "$out" | grep -q "• item" && ! echo "$out" | grep -q "\*\*" && ! echo "$out" | grep -q "x1b\\[31m"' "$out"
+
+n=$(ls "$TMP/state/dani-ai/sessions" | wc -l)
+out=$(run --translate "hello")
+check "--translate prints only the translation" '[ "$out" = "Xin chào (hello)" ] && ! grep -q "\"tools\"" "$TMP/last.json" && [ "$(ls "$TMP/state/dani-ai/sessions" | wc -l)" = "$n" ]' "$out"
+out=$(printf 'good night' | setsid -w python3 "$AI" --translate 2>/dev/null)
+check "--translate reads stdin" '[ "$out" = "Xin chào (good night)" ]' "$out"
 
 # Ctrl+V in the REPL attaches the clipboard image (fake xclip, so no X needed).
 mkdir -p "$TMP/bin"

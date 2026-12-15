@@ -287,7 +287,12 @@ Bar right side: Nerd Font icons + values (`CPU MEM BAT VOL DD/MM HH:MM`, custom 
   `dani-run --fav` = favorite-app icon grid (filterable); `dani-run --power` =
   power-menu grid (reuses the fav UI); `dani-run --calc` = calculator
   (`+ - * / % ^`, parens, `sqrt/sin/cos/tan/exp/abs/ln/log`, `pi`/`e`;
-  `Enter` copies the result to clipboard + prints to stdout). Config at `~/.config/daniwm/run.config`
+  `Enter` copies the result to clipboard + prints to stdout); `dani-run --translate`
+  (`Super+Shift+t`) = translate with `dani-ai --translate`: selected text fills the
+  input, `Ctrl+V` pastes, `Enter` translates (Vietnamese → English, others →
+  Vietnamese), `Enter` again copies the result + prints it to stdout. The last
+  selected text is translated each time the window opens (one API call), even if
+  it is old: `Ctrl+U` clears it. Text over 4 KB is cut. Config at `~/.config/daniwm/run.config`
   (symlinked to the repo, `app = icon;name;cmd`, `power = ...`, empty icon → first
   letter; `cols`/`lines`/`font`; the first `app`/`power` line clears defaults). Keys:
   `↑↓←→`/`Ctrl+hjkl` to move, `Enter` to run
@@ -543,6 +548,8 @@ cat log | dani-ai "tom tat"   # stdin duoc them vao prompt
 dani-ai -c               # mo lai phien gan nhat cua thu muc nay
 dani-ai -m MODEL         # doi model cho lan chay nay
 dani-ai --yolo           # khong hoi xac nhan (can than)
+dani-ai --translate "hi" # chi dich roi thoat (Viet -> Anh, khac -> Viet)
+echo text | dani-ai --translate
 ```
 
 Phim tat: `Super+Shift+a` mo agent o `$HOME`. Go `/cd DIR` de chon du an.

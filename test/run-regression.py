@@ -153,6 +153,43 @@ with tempfile.TemporaryDirectory() as tmp:
             (home / 'clipboard').unlink()
         print('PASS: clipboard timeout/failure fallback and prompt calculator exit')
 
+        # Translate: selection prefill, typing stops the running job, Enter twice copies.
+        for name, script in [
+                ('xclip', '#!/bin/sh\ncase "$*" in *-o*primary*) printf "hello\\nworld" ;;\n'
+                          f'*-o*) exit 1 ;; *) cat > {home}/clipboard ;; esac\n'),
+                ('dani-ai', f'#!/bin/sh\ntext=$(cat)\nsleep 1\necho x >> {home}/finished\n'
+                            'printf "T:%s\\n" "$text"\n')]:
+            (tools / name).write_text(script)
+            (tools / name).chmod(0o755)
+        proc = start('--translate')
+        key('type', '!')
+        key('key', 'Return')
+        time.sleep(1.6)
+        key('key', 'Return')
+        out, err = proc.communicate(timeout=3)
+        assert proc.returncode == 0 and out.strip() == 'T:hello world!', (out, err)
+        for _ in range(50):
+            if (home / 'clipboard').exists(): break
+            time.sleep(.05)
+        assert (home / 'clipboard').read_text() == 'T:hello world!'
+        assert (home / 'finished').read_text() == 'x\n'   # the first job was stopped
+        print('PASS: translate prefill, restart on edit, Enter twice copies')
+
+        # A long selection is cut to its start, never in the middle of a character.
+        long_text = 'Tiếng Việt có dấu rất dài. ' * 200
+        (home / 'long.txt').write_text(long_text)
+        (tools / 'xclip').write_text(f'#!/bin/sh\ncat {home}/long.txt\n')
+        (tools / 'dani-ai').write_text(f'#!/bin/sh\ncat > {home}/got\necho ok\n')
+        proc = start('--translate')
+        for _ in range(40):
+            if (home / 'got').exists() and (home / 'got').stat().st_size: break
+            time.sleep(.05)
+        key('key', 'Escape')
+        proc.communicate(timeout=3)
+        got = (home / 'got').read_bytes().decode('utf-8')
+        assert 4000 < len(got.encode()) < 4096 and long_text.startswith(got), len(got)
+        print('PASS: long selection keeps its start as valid UTF-8')
+
         # A competing grab must cause a bounded failure, not a dead launcher.
         grab = root.grab_keyboard(False, X.GrabModeAsync, X.GrabModeAsync, X.CurrentTime)
         assert grab == X.GrabSuccess

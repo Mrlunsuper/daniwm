@@ -354,11 +354,12 @@ compositor = 1                          <span class="c"># daniwm tự spawn</spa
 <section id="launcher">
   <div class="wrap">
     <h2>Launcher: dani-run</h2>
-    <p class="sub">Thay rofi: drun fuzzy, favorite grid, power menu, calculator.</p>
+    <p class="sub">Thay rofi: drun fuzzy, favorite grid, power menu, calculator, dịch.</p>
 <pre class="cmds"><code>dani-run                <span class="c"># drun list dọc, fuzzy</span>
 dani-run --fav          <span class="c"># grid icon ứng dụng yêu thích (lọc được)</span>
 dani-run --power        <span class="c"># power menu (dùng lại UI fav)</span>
-dani-run --calc         <span class="c"># máy tính, Enter copy kết quả + in stdout</span></code></pre>
+dani-run --calc         <span class="c"># máy tính, Enter copy kết quả + in stdout</span>
+dani-run --translate    <span class="c"># dịch bằng dani-ai, Enter dịch, Enter lần 2 copy</span></code></pre>
     <ul class="tight">
       <li>Quét <code>/usr/share/applications</code> + <code>~/.local/share/applications</code>; <code>Terminal=true</code> được bọc bằng <code>${TERMINAL:-alacritty} -e</code>.</li>
       <li>Sắp xếp fuzzy + history ở <code>~/.cache/dani-run/history</code>; hiện icon thật từ icon theme (PNG qua cairo nếu có, fallback glyph Nerd Font/chữ cái đầu; <code>drun_icons = 0</code> để tắt).</li>

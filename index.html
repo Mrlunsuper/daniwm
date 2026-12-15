@@ -404,12 +404,14 @@ dani-comp --dim 0.8                <span class="c"># độ sáng cửa sổ khô
 <pre class="cmds"><code>dani-run              <span class="c"># danh sách drun fuzzy (dọc)</span>
 dani-run --fav        <span class="c"># grid icon app yêu thích, gõ để lọc</span>
 dani-run --power      <span class="c"># power menu (dùng lại UI fav)</span>
-dani-run --calc       <span class="c"># calculator: + - * / % ^, ngoặc, sqrt/sin/cos/tan/exp/abs/ln/log, pi/e</span></code></pre>
+dani-run --calc       <span class="c"># calculator: + - * / % ^, ngoặc, sqrt/sin/cos/tan/exp/abs/ln/log, pi/e</span>
+dani-run --translate  <span class="c"># dịch bằng dani-ai (Super+Shift+t)</span></code></pre>
     <ul class="tight">
       <li>Quét <code>/usr/share/applications</code> + <code>~/.local/share/applications</code>; app <code>Terminal=true</code> được bọc trong <code>${TERMINAL:-alacritty} -e</code>.</li>
       <li>Sắp xếp fuzzy + history ở <code>~/.cache/dani-run/history</code>; icon PNG thật qua cairo nếu có, không thì fallback glyph Nerd/chữ cái đầu (<code>drun_icons = 0</code> để tắt icon).</li>
       <li>Cấu hình <code>~/.config/daniwm/run.config</code> (symlink về repo): <code>app = icon;name;cmd</code>, <code>power = ...</code>, <code>cols</code>, <code>lines</code>, <code>font</code>; dòng <code>app</code>/<code>power</code> đầu tiên xoá danh sách mặc định.</li>
       <li>Phím: mũi tên / <kbd>Ctrl</kbd>+<kbd>h/j/k/l</kbd> di chuyển, <kbd>Enter</kbd> chạy (input không khớp app sẽ chạy như lệnh), <kbd>Esc</kbd> thoát, scroll chuột = trước/sau. Trong <code>--calc</code>, <kbd>Enter</kbd> copy kết quả vào clipboard và in ra stdout.</li>
+      <li><code>--translate</code>: chữ đang bôi đen được điền sẵn và dịch luôn, <kbd>Ctrl</kbd>+<kbd>V</kbd> để paste. <kbd>Enter</kbd> dịch (tiếng Việt sang tiếng Anh, ngôn ngữ khác sang tiếng Việt), <kbd>Enter</kbd> lần 2 copy bản dịch. Dùng key và model của <code>dani-ai</code>.</li>
     </ul>
     <div class="note"><strong>Config của repo này</strong> dùng danh sách <code>bind =</code> đầy đủ (ví dụ <code>mod+d</code> = menu, <code>mod+Shift+q</code> = kill) và <code>bind+</code> để thêm (<code>mod+a</code> = fav, <code>mod+Shift+p</code> = power) mà không mất phím cũ.</div>
   </div>

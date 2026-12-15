@@ -54,6 +54,7 @@
 #include <sys/file.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <time.h>
 #include <sys/wait.h>
@@ -66,10 +67,10 @@
 #define DEF_ACC 0xc4a7e7
 #define DEF_DIM 0x6e6a86
 
-#define MAXQ 256
+#define MAXQ 4096
 #define HIST_MAX 200
 
-typedef enum { MODE_DRUN, MODE_FAV, MODE_POWER, MODE_CALC } Mode;
+typedef enum { MODE_DRUN, MODE_FAV, MODE_POWER, MODE_CALC, MODE_TRANSLATE } Mode;
 
 typedef struct {
     char *name;     /* display name */
@@ -802,7 +803,7 @@ static void hist_path(char *out, size_t n) {
 static Entry *cur_vec(unsigned *n) {
     if (mode == MODE_FAV) { *n = nfav; return fav; }
     if (mode == MODE_POWER) { *n = npower; return power; }
-    if (mode == MODE_CALC) { *n = 0; return NULL; }
+    if (mode == MODE_CALC || mode == MODE_TRANSLATE) { *n = 0; return NULL; }
     *n = nentries; return entries;
 }
 static void hist_load(void) {
@@ -1083,6 +1084,204 @@ static void to_clipboard(const char *s) {
     while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
 }
 
+/* Read the PRIMARY or CLIPBOARD text with xclip or xsel. Returns its length. */
+static size_t read_selection(int clipboard, char *out, size_t cap) {
+    const char *tools[2][5] = {
+        { "xclip", "-o", "-selection", clipboard ? "clipboard" : "primary", NULL },
+        { "xsel", "-o", clipboard ? "--clipboard" : "--primary", NULL, NULL },
+    };
+    for (unsigned t = 0; t < 2; t++) {
+        int pfd[2], st = 0, done = 0;
+        size_t len = 0;
+        pid_t pid;
+        if (pipe(pfd) != 0) return 0;
+        pid = fork();
+        if (pid == -1) { close(pfd[0]); close(pfd[1]); return 0; }
+        if (pid == 0) {
+            int nullfd = open("/dev/null", O_RDWR);
+            if (dpy) close(ConnectionNumber(dpy));
+            setpgid(0, 0);
+            dup2(pfd[1], 1);
+            if (nullfd >= 0) { dup2(nullfd, 0); dup2(nullfd, 2); }
+            close(pfd[0]); close(pfd[1]);
+            execvp(tools[t][0], (char *const *)tools[t]);
+            _exit(127);
+        }
+        setpgid(pid, pid);
+        close(pfd[1]);
+        for (int i = 0; i < 20 && !done; i++) {   /* at most 1 s */
+            struct pollfd pf = { pfd[0], POLLIN, 0 };
+            char tmp[1024];
+            ssize_t r;
+            if (poll(&pf, 1, 50) <= 0) continue;
+            r = read(pfd[0], tmp, sizeof(tmp));
+            if (r < 0 && errno == EINTR) continue;
+            if (r <= 0) { done = 1; break; }
+            if (len < cap - 1) {   /* keep the start; read the rest to EOF */
+                size_t k = (size_t)r < cap - 1 - len ? (size_t)r : cap - 1 - len;
+                memcpy(out + len, tmp, k);
+                len += k;
+            }
+            i--;   /* data keeps the deadline open */
+        }
+        close(pfd[0]);
+        if (!done) kill(-pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        out[len] = 0;
+        if (done && WIFEXITED(st) && WEXITSTATUS(st) == 0 && len) return len;
+        /* Missing, failed or timed out: try the next tool. */
+    }
+    return 0;
+}
+
+/* ============ translate: "dani-ai --translate" in a child, UI keeps running ============ */
+#define TR_MAX 16384
+#define TR_TIMEOUT 120
+enum { TR_IDLE, TR_BUSY, TR_DONE, TR_FAIL };
+static int tr_state = TR_IDLE, tr_out = -1, tr_err = -1;
+static pid_t tr_pid = -1;
+static char tr_buf[TR_MAX], tr_msg[1024];
+static size_t tr_len, tr_mlen;
+static time_t tr_start, tr_drawn;
+
+static void tr_stop(void) {
+    if (tr_pid > 0) {
+        kill(-tr_pid, SIGKILL);
+        while (waitpid(tr_pid, NULL, 0) < 0 && errno == EINTR) {}
+    }
+    tr_pid = -1;
+    if (tr_out >= 0) close(tr_out);
+    if (tr_err >= 0) close(tr_err);
+    tr_out = tr_err = -1;
+}
+static void tr_reset(void) {
+    tr_stop();
+    tr_state = TR_IDLE;
+    tr_len = tr_mlen = 0;
+    tr_buf[0] = tr_msg[0] = 0;
+}
+static void tr_fail(const char *msg) {
+    tr_stop();
+    tr_state = TR_FAIL;
+    snprintf(tr_msg, sizeof(tr_msg), "%s", msg);
+}
+static void tr_begin(void) {
+    int in[2] = { -1, -1 }, o[2] = { -1, -1 }, e[2] = { -1, -1 };
+    const char *p = query;
+    size_t left = strlen(query);
+    tr_reset();
+    if (!left) return;
+    if (pipe(in) || pipe(o) || pipe(e) || (tr_pid = fork()) < 0) {
+        char m[160];
+        snprintf(m, sizeof(m), "cannot start dani-ai: %s", strerror(errno));
+        for (int i = 0; i < 2; i++) {
+            if (in[i] >= 0) close(in[i]);
+            if (o[i] >= 0) close(o[i]);
+            if (e[i] >= 0) close(e[i]);
+        }
+        tr_pid = -1;
+        tr_fail(m);
+        return;
+    }
+    if (tr_pid == 0) {
+        if (dpy) close(ConnectionNumber(dpy));
+        setsid();
+        signal(SIGPIPE, SIG_DFL);
+        dup2(in[0], 0); dup2(o[1], 1); dup2(e[1], 2);
+        close(in[0]); close(in[1]); close(o[0]); close(o[1]); close(e[0]); close(e[1]);
+        execlp("dani-ai", "dani-ai", "--translate", (char *)NULL);
+        fprintf(stderr, "cannot run dani-ai: %s\n", strerror(errno));
+        _exit(127);
+    }
+    close(in[0]); close(o[1]); close(e[1]);
+    while (left > 0) {   /* the query fits in the pipe buffer */
+        ssize_t w = write(in[1], p, left);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        p += w; left -= (size_t)w;
+    }
+    close(in[1]);
+    tr_out = o[0]; tr_err = e[0];
+    fcntl(tr_out, F_SETFL, O_NONBLOCK);
+    fcntl(tr_err, F_SETFL, O_NONBLOCK);
+    tr_state = TR_BUSY;
+    tr_start = time(NULL);
+}
+/* Read what is ready; close the fd at EOF. */
+static void tr_read(int *fd, char *buf, size_t cap, size_t *len) {
+    for (;;) {
+        char tmp[4096];
+        ssize_t r = read(*fd, tmp, sizeof(tmp));
+        if (r > 0) {
+            size_t k = (size_t)r < cap - 1 - *len ? (size_t)r : cap - 1 - *len;
+            memcpy(buf + *len, tmp, k);
+            *len += k;
+            buf[*len] = 0;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        close(*fd);
+        *fd = -1;
+        return;
+    }
+}
+static void rtrim(char *s, size_t *len) {
+    while (*len > 0 && isspace((unsigned char)s[*len - 1])) s[--(*len)] = 0;
+}
+/* Wait up to ms for X events or child output. Returns 1 when the UI must redraw. */
+static int tr_wait(int ms) {
+    struct pollfd pf[3];
+    int n = 0, st = 0;
+    time_t now;
+    pf[n].fd = ConnectionNumber(dpy); pf[n++].events = POLLIN;
+    if (tr_out >= 0) { pf[n].fd = tr_out; pf[n++].events = POLLIN; }
+    if (tr_err >= 0) { pf[n].fd = tr_err; pf[n++].events = POLLIN; }
+    poll(pf, (nfds_t)n, ms);
+    if (tr_out >= 0) tr_read(&tr_out, tr_buf, sizeof(tr_buf), &tr_len);
+    if (tr_err >= 0) tr_read(&tr_err, tr_msg, sizeof(tr_msg), &tr_mlen);
+    if (tr_out < 0 && tr_err < 0) {
+        while (waitpid(tr_pid, &st, 0) < 0 && errno == EINTR) {}
+        tr_pid = -1;
+        rtrim(tr_buf, &tr_len);
+        rtrim(tr_msg, &tr_mlen);
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && tr_len) tr_state = TR_DONE;
+        else if (!tr_msg[0]) tr_fail("dani-ai failed with no message");
+        else tr_state = TR_FAIL;
+        return 1;
+    }
+    now = time(NULL);
+    if (now - tr_start >= TR_TIMEOUT) {
+        char m[64];
+        snprintf(m, sizeof(m), "timed out after %d s", TR_TIMEOUT);
+        tr_fail(m);
+        return 1;
+    }
+    if (now != tr_drawn) { tr_drawn = now; return 1; }   /* tick the seconds */
+    return 0;
+}
+/* Add the PRIMARY or CLIPBOARD text to the query, on one line. */
+static int paste_text(int clipboard) {
+    char tmp[MAXQ];
+    size_t len = read_selection(clipboard, tmp, sizeof(tmp));
+    size_t i = 0;
+    if (!len) return 0;
+    for (size_t k = 0; k < len; k++)
+        if ((unsigned char)tmp[k] < 0x20 || tmp[k] == 0x7f) tmp[k] = ' ';
+    while (tmp[i] == ' ') i++;
+    while (len > i && tmp[len - 1] == ' ') tmp[--len] = 0;
+    for (; i < len && qlen < MAXQ - 1; ) {
+        unsigned char c = (unsigned char)tmp[i];
+        int cl = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 1;
+        if (i + (size_t)cl > len || qlen + cl > MAXQ - 1) break;   /* never split a char */
+        memcpy(query + qlen, tmp + i, (size_t)cl);
+        qlen += cl;
+        i += (size_t)cl;
+    }
+    query[qlen] = 0;
+    return 1;
+}
+
 /* ============ fuzzy: case-insensitive subsequence, word-start > mid-word ============ */
 static int fuzzy_score(const char *name, const char *q) {
     size_t n, m, ni = 0;
@@ -1116,6 +1315,7 @@ static int cmp_filt(const void *a, const void *b) {
 static void refilter(void) {
     unsigned n;
     Entry *vec = cur_vec(&n);
+    if (mode == MODE_TRANSLATE) tr_reset();   /* the query changed */
     nfilt = 0;
     if ((int)n + 1 > capfilt) {
         int nc = (int)n + 1;
@@ -1890,13 +2090,14 @@ static void draw_power_sym(int sym, int x, int y, int sz, unsigned long bg, unsi
 #endif
 /* Nerd glyph prompt per mode, ASCII fallback when the font lacks the glyph */
 static const char *mode_glyph(void) {
-    static const char *g[4] = {
+    static const char *g[5] = {
         "\xef\x80\x82",           /* U+F002 search  */
         "\xef\x80\x85",           /* U+F005 star    */
         "\xef\x80\x91",           /* U+F011 power   */
         "\xef\x87\xac",           /* U+F1EC calc    */
+        "\xef\x86\xab",           /* U+F1AB language */
     };
-    static const char *a[4] = { ">", "*", "\xc2\xbb", "\xe2\x88\x91" };
+    static const char *a[5] = { ">", "*", "\xc2\xbb", "\xe2\x88\x91", "\xe2\x87\x84" };
     return pick_icon(g[mode], a[mode]);
 }
 static const char *placeholder(void) {
@@ -1905,11 +2106,15 @@ static const char *placeholder(void) {
     case MODE_FAV:  return "type to filter favorites\xe2\x80\xa6";
     case MODE_POWER: return "what do you want to do\xe2\x80\xa6";
     case MODE_CALC: return "e.g. 2*(3+4)^2 + sqrt(16)";
+    case MODE_TRANSLATE: return "type or ctrl+v the text to translate\xe2\x80\xa6";
     }
     return "";
 }
 static const char *help_hint(void) {
     if (mode == MODE_CALC) return "\xe2\x86\xb5 copy \xc2\xb7 esc quit";
+    if (mode == MODE_TRANSLATE)
+        return tr_state == TR_DONE ? "\xe2\x86\xb5 copy \xc2\xb7 esc quit"
+            : "\xe2\x86\xb5 translate \xc2\xb7 ctrl+v paste \xc2\xb7 esc quit";
     return "\xe2\x86\x91\xe2\x86\x93 move \xc2\xb7 \xe2\x86\xb5 run \xc2\xb7 esc quit";
 }
 
@@ -1917,7 +2122,7 @@ static const char *help_hint(void) {
  * division (negative division truncates to zero in C). */
 static int hit_entry(int mx, int my) {
     if (mx < 0 || mx >= WW || my < input_h + opt_pad_t ||
-        my >= HH - footer_h - opt_pad_b || mode == MODE_CALC) return -1;
+        my >= HH - footer_h - opt_pad_b || mode == MODE_CALC || mode == MODE_TRANSLATE) return -1;
     int idx;
     if (mode == MODE_DRUN) {
         if (mx < opt_margin + opt_pad_l || mx >= WW - opt_margin - opt_pad_r) return -1;
@@ -1939,6 +2144,51 @@ static int hit_entry(int mx, int my) {
     return idx >= 0 && idx < nfilt ? idx : -1;
 }
 
+/* The end of s that fits in maxw, so long input shows its last part. */
+static const char *text_tail(const char *s, int maxw) {
+    const char *p = s + strlen(s);
+    if (runs_w(NULL, s) <= maxw) return s;
+    while (p > s) {
+        const char *q = p - 1;
+        while (q > s && ((unsigned char)*q & 0xC0) == 0x80) q--;
+        if (runs_w(NULL, q) > maxw) break;
+        p = q;
+    }
+    return p;
+}
+/* Draw s wrapped at spaces to maxw, at most max_lines lines; "..." if cut. */
+static void draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int max_lines, const char *s) {
+    char line[1024];
+    int nl = 0;
+    while (*s && nl < max_lines) {
+        size_t len = 0, cut = 0;
+        const char *p = s;
+        while (*p && *p != '\n') {
+            unsigned char ch = (unsigned char)*p;
+            int cl = ch < 0x80 ? 1 : (ch >> 5) == 6 ? 2 : (ch >> 4) == 14 ? 3 : (ch >> 3) == 30 ? 4 : 1;
+            int k;
+            for (k = 1; k < cl && p[k]; k++) {}
+            if (k < cl || len + (size_t)cl >= sizeof(line)) break;
+            memcpy(line + len, p, (size_t)cl);
+            line[len + (size_t)cl] = 0;
+            if (len > 0 && runs_w(NULL, line) > maxw) break;
+            len += (size_t)cl;
+            p += cl;
+            if (ch == ' ') cut = len;
+        }
+        if (len == 0 && *p && *p != '\n') break;   /* bad byte: stop */
+        if (*p && *p != '\n' && cut > 0) { len = cut; p = s + cut; }
+        line[len] = 0;
+        runs_draw(NULL, c, x, y + nl * lh, line);
+        nl++;
+        s = p;
+        if (*s == '\n') s++;
+        else while (*s == ' ') s++;
+        if (*s && nl == max_lines)
+            runs_draw(NULL, c, x + runs_w(NULL, line) + 4, y + (nl - 1) * lh, "...");
+    }
+}
+
 /* ============ draw ============ */
 static void draw(void) {
     unsigned n;
@@ -1955,17 +2205,18 @@ static void draw(void) {
     int bx = 12, bw = WW - 24, bh = input_h - 2 * bm;
     fill_rrect(c_band.pixel, bx, bm, bw, bh, bh / 2 < 10 ? bh / 2 : 10);
     base = input_h / 2 + (f_main ? (f_main->ascent - f_main->descent) / 2 : 5);
+    static const char *badge[5] = { "drun", "fav", "power", "calc", "translate" };
     {
-        const char *gly = mode_glyph();
+        const char *gly = mode_glyph(), *shown;
         int tx = bx + 14;
         runs_draw(NULL, &c_acc, tx, base, gly);
         tx += runs_w(NULL, gly) + 12;
-        runs_draw(NULL, &c_fg, tx, base, query);
-        if (qlen == 0) runs_draw(NULL, &c_dim, tx + runs_w(NULL, query) + 10, base, placeholder());
-        fill_rrect(c_acc.pixel, tx + runs_w(NULL, query) + 6, input_h / 2 - 10, 2, 20, 0);
+        shown = text_tail(query, bx + bw - 6 - runs_w(NULL, badge[mode]) - 20 - 16 - tx);
+        runs_draw(NULL, &c_fg, tx, base, shown);
+        if (qlen == 0) runs_draw(NULL, &c_dim, tx + runs_w(NULL, shown) + 10, base, placeholder());
+        fill_rrect(c_acc.pixel, tx + runs_w(NULL, shown) + 6, input_h / 2 - 10, 2, 20, 0);
     }
     {
-        static const char *badge[4] = { "drun", "fav", "power", "calc" };
         const char *b = badge[mode];
         int tw = runs_w(NULL, b), ph = bh - 12, pw = tw + 20;
         int px = bx + bw - 6 - pw;
@@ -2041,6 +2292,23 @@ static void draw(void) {
         } else if (qlen) {
             runs_draw(NULL, &c_dim, 20, ty, "nope - check the expression");
         }
+    } else if (mode == MODE_TRANSLATE) {
+        int lh = f_main ? f_main->ascent + f_main->descent + 4 : 20;
+        int top = input_h + opt_pad_t + 8;
+        int ty = top + (f_main ? f_main->ascent : 14);
+        int lines = (HH - footer_h - opt_pad_b - 4 - top) / lh;
+        char wait[64];
+        if (lines < 1) lines = 1;
+        if (tr_state == TR_DONE) {
+            draw_wrapped(&c_fg, 20, ty, WW - 40, lh, lines, tr_buf);
+        } else if (tr_state == TR_FAIL) {
+            draw_wrapped(&c_acc, 20, ty, WW - 40, lh, lines, tr_msg);
+        } else if (tr_state == TR_BUSY) {
+            snprintf(wait, sizeof(wait), "translating\xe2\x80\xa6 %ds", (int)(time(NULL) - tr_start));
+            runs_draw(NULL, &c_dim, 20, ty, wait);
+        } else if (qlen) {
+            draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines, query);
+        }
     } else {
         int per = opt_cols * opt_lines;
         int gw = opt_cols * cell_w + opt_cell_gap_x * (opt_cols - 1);
@@ -2113,8 +2381,8 @@ static void draw(void) {
         XSetForeground(dpy, gc, c_div.pixel);
         XFillRectangle(dpy, win, gc, 0, HH - footer_h, (unsigned)WW, 1);
         runs_draw(NULL, &c_dim, 16, fy, help_hint());
-        if (mode == MODE_CALC) {
-            snprintf(cnt, sizeof(cnt), "%s", "math");
+        if (mode == MODE_CALC || mode == MODE_TRANSLATE) {
+            snprintf(cnt, sizeof(cnt), "%s", mode == MODE_CALC ? "math" : "dani-ai");
         } else {
             snprintf(cnt, sizeof(cnt), "%d/%d", nfilt ? sel + 1 : 0, nfilt);
             if (nfilt > 0 && (scroll + vis < nfilt || scroll > 0)) {
@@ -2184,6 +2452,18 @@ static void activate(void) {
         to_clipboard(res);
         exit(0);
     }
+    if (mode == MODE_TRANSLATE) {
+        if (tr_state == TR_DONE) {   /* second Enter: copy and quit */
+            printf("%s\n", tr_buf);
+            fflush(stdout);
+            XCloseDisplay(dpy);
+            dpy = NULL;
+            to_clipboard(tr_buf);
+            exit(0);
+        }
+        if (tr_state != TR_BUSY) { tr_begin(); draw(); }
+        return;
+    }
     if (nfilt > 0) {
         launch(vec[filt[sel]].exec, vec[filt[sel]].name);
     } else if (mode == MODE_DRUN && qlen > 0) {
@@ -2207,11 +2487,12 @@ static int lookup_length(int n, size_t cap, int use_im, Status status, KeySym *k
 
 /* ============ main ============ */
 static void usage(const char *a0) {
-    printf("Usage: %s [--fav|--power|--calc|--list|--help]\n"
+    printf("Usage: %s [--fav|--power|--calc|--translate|--list|--help]\n"
            "  (no flag)     drun: vertical fuzzy list from .desktop\n"
            "  --fav         grid of favorite apps (filterable)\n"
            "  --power       grid power menu\n"
            "  --calc        calculator: Enter = copy result + print to stdout\n"
+           "  --translate   translate with dani-ai: Enter = translate, Enter again = copy\n"
            "  --list        dump Name<TAB>Exec, no X\n", a0);
 }
 
@@ -2223,6 +2504,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--fav")) mode = MODE_FAV;
         else if (!strcmp(argv[i], "--power")) mode = MODE_POWER;
         else if (!strcmp(argv[i], "--calc")) mode = MODE_CALC;
+        else if (!strcmp(argv[i], "--translate")) mode = MODE_TRANSLATE;
         else if (!strcmp(argv[i], "--list")) do_list = 1;
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             usage(argv[0]);
@@ -2263,13 +2545,17 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (mode == MODE_TRANSLATE) {
+        signal(SIGPIPE, SIG_IGN);   /* dani-ai may exit before it reads the query */
+        paste_text(0);              /* selected text, if any */
+    }
     dpy = XOpenDisplay(NULL);
     if (!dpy) { fprintf(stderr, "dani-run: cannot open display\n"); return 1; }
     screen = DefaultScreen(dpy);
     load_wm_palette();
     {
         int sw = DisplayWidth(dpy, screen), sh = DisplayHeight(dpy, screen);
-        if (mode == MODE_DRUN || mode == MODE_CALC) {
+        if (mode == MODE_DRUN || mode == MODE_CALC || mode == MODE_TRANSLATE) {
             /* fit short screens: shrink the visible rows, minimum 3 */
             int maxrows = (sh - 80 - input_h - footer_h - opt_pad_t - opt_pad_b) / row_h;
             if (maxrows < 3) maxrows = 3;
@@ -2307,7 +2593,7 @@ int main(int argc, char **argv) {
             Atom above = XInternAtom(dpy, "_NET_WM_STATE_ABOVE", False);
             if (state != None && above != None)
                 XChangeProperty(dpy, win, state, XA_ATOM, 32, PropModeReplace, (unsigned char *)&above, 1);
-            XStoreName(dpy, win, mode == MODE_FAV ? "dani-run fav" : mode == MODE_POWER ? "dani-run power" : mode == MODE_CALC ? "dani-run calc" : "dani-run");
+            XStoreName(dpy, win, mode == MODE_FAV ? "dani-run fav" : mode == MODE_POWER ? "dani-run power" : mode == MODE_CALC ? "dani-run calc" : mode == MODE_TRANSLATE ? "dani-run translate" : "dani-run");
             /* whole-window translucency: dani-comp reads _NET_WM_WINDOW_OPACITY
              * for every window (incl. override-redirect) and composites alpha */
             if (opt_opacity < 100) {
@@ -2398,9 +2684,14 @@ int main(int argc, char **argv) {
     }
     XSetWindowBackground(dpy, win, c_bg.pixel);
     XClearWindow(dpy, win);
+    if (mode == MODE_TRANSLATE && qlen) tr_begin();
 
     for (;;) {
         XEvent ev;
+        if (tr_state == TR_BUSY && !XPending(dpy)) {
+            if (tr_wait(250)) draw();
+            continue;
+        }
         XNextEvent(dpy, &ev);
         if (XFilterEvent(&ev, None)) continue;
         /* Stay on top: daniwm may raise docks/floating/fullscreen via
@@ -2420,7 +2711,7 @@ int main(int argc, char **argv) {
             n = lookup_length(n, sizeof(buf), xic != NULL, st, &ks);
             if (n < 0) continue;
             buf[n] = 0;
-            if (ks == XK_Escape) return 0;
+            if (ks == XK_Escape) { tr_stop(); return 0; }
             else if (ks == XK_Return || ks == XK_KP_Enter) activate();
             else if (ks == XK_BackSpace) {
                 if (ctrl) { query[0] = 0; qlen = 0; }
@@ -2467,6 +2758,8 @@ int main(int argc, char **argv) {
                 if (mode == MODE_DRUN) scroll = 0;
                 else scroll = 0;
                 draw();
+            } else if (ctrl && (ks == XK_v || ks == XK_V) && mode == MODE_TRANSLATE) {
+                if (paste_text(1)) { sel = 0; refilter(); draw(); }
             } else if (n > 0) {
                 /* typing always filters; move with arrows or Ctrl+hjkl above */
                 if ((unsigned char)buf[0] >= 0x20 || (unsigned char)buf[0] >= 0x80) {

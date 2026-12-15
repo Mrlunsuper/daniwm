@@ -147,6 +147,8 @@ blur_strength = 1
 rule = ZDEV:*:tile:2                 # mỗi session zellij 1 cửa sổ (zsw), giữ layout của ws
 
 bind+ = mod+c:exec dani-run --calc
+# Dịch bằng dani-ai: chữ đang bôi đen được điền sẵn. Enter dịch, Enter lần 2 copy.
+bind+ = mod+Shift+t:exec dani-run --translate
 # ---------- bảng phím ----------
 # focus & cửa sổ
 bind = mod+j:focus_next
