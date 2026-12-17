@@ -134,7 +134,7 @@ font = Noto Sans:size=9          # chữ sans như macOS; icon tự lấy từ N
 # class:title:float:ws[:layout]   (* = bất kỳ; float|tile; ws 1-based, ≤ workspaces; layout = tile|monocle)
 rule = scratchpad:*:float:*
 rule = Gimp:*:float:*
-rule = mpv:*:float:*
+rule = mpv:*:float:*:*:60%x70%
 rule = org.mozilla.firefox:*:tile:3
 rule = slack:*:tile:1               # tự mở vào ws2 (bỏ nếu không dùng)
 rule = telegram:*:tile:1:monocle
