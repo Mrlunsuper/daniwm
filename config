@@ -42,7 +42,7 @@ ws_icon_3 = 
 ws_icon_4 = 
 mfact = 0.50                        # master chiếm 0.1..0.9 chiều ngang
 nmaster = 1                          # số cửa sổ master
-border = 1                           # viền mảnh như macOS
+border = 2                           # viền mảnh như macOS
 border_focus = 0A84FF                # macOS blue (focused)
 border_normal = 2C2C2E               # gần như nền (unfocused)
 gaps_on = 1
@@ -62,7 +62,7 @@ animation_workspace_ms = 300
 animation_workspace_style = slide
 animation_window_style = bounce
 animation_overview_ms = 110
-corner_radius = 8               # bo góc cửa sổ (px, 0..24); cần compositor = 1
+corner_radius = 12              # bo góc cửa sổ (px, 0..24); cần compositor = 1
 comp_vsync = 0                     # không chờ vblank: gõ/cuộn ít trễ hơn (có thể xé hình)
 bar_on = 1
 tray = 1                          # system tray XEmbed ở mép phải bar (1/0)
