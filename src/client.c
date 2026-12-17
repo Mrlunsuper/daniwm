@@ -180,7 +180,7 @@ static void focus_ex(Client *c, int raise) {
     else {
         for (Client *t = clients; t; t = t->next)
             if (t->ws == curws)
-                XSetWindowBorder(dpy, t->win, (t == sel) ? BORDER_FOCUS : BORDER_NORMAL);
+                XSetWindowBorder(dpy, t->win, border_pixel(t));
         drawbar();
     }
     if (raise && (c->floating || c->fullscreen)) {
@@ -553,6 +553,12 @@ static int isscratchpad(Window w) {
     return m;
 }
 
+/* Border color for c. On 32-bit windows the top byte is alpha, so set it. */
+unsigned long border_pixel(const Client *c) {
+    unsigned long px = (c == sel) ? BORDER_FOCUS : BORDER_NORMAL;
+    return c->argb ? px | 0xff000000UL : px;
+}
+
 /* ---- manage ---- */
 void manage(Window w) {
     overview_hide(0);
@@ -568,6 +574,7 @@ void manage(Window w) {
     Client *c = calloc(1, sizeof(Client));
     if (!c) return; /* OOM: leave the window unmanaged, WM keeps running */
     c->win = w;
+    c->argb = a.depth == 32;
     c->mon = mon_by_pointer();
     Window trans = None;
     int istransient = XGetTransientForHint(dpy, w, &trans);

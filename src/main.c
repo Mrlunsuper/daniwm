@@ -775,7 +775,7 @@ int main(int argc, char **argv) {
                 if (wallcolor_is_atom(pe->atom) && wallcolor_apply()) {
                     bar_style();
                     for (Client *t = clients; t; t = t->next)
-                        XSetWindowBorder(dpy, t->win, (t == sel) ? BORDER_FOCUS : BORDER_NORMAL);
+                        XSetWindowBorder(dpy, t->win, border_pixel(t));
                 }
                 break;
             }
@@ -960,7 +960,7 @@ int main(int argc, char **argv) {
             if (c->urgent) set_urgent(c, 0);
             for (Client *t = clients; t; t = t->next)
                 if (t->ws == curws)
-                    XSetWindowBorder(dpy, t->win, (t == sel) ? BORDER_FOCUS : BORDER_NORMAL);
+                    XSetWindowBorder(dpy, t->win, border_pixel(t));
             drawbar();
             ewmh_active();
             break;

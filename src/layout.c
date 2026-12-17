@@ -251,7 +251,7 @@ void arrange(void) {
                 XMapWindow(dpy, c->win);
             }
             XSetWindowBorderWidth(dpy, c->win, (unsigned)S(BORDER));
-            XSetWindowBorder(dpy, c->win, (c == sel) ? BORDER_FOCUS : BORDER_NORMAL);
+            XSetWindowBorder(dpy, c->win, border_pixel(c));
         }
     }
     raise_floats(-1); /* floats above tiled, keeping their stacking */
