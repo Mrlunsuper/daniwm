@@ -752,8 +752,10 @@ int main(int argc, char **argv) {
              * sinh EnterNotify giả. Nhận nó thì menu đóng lại sẽ cướp focus
              * của hộp thoại vừa mở (Save as bị dim vì lý do này).
              * NotifyInferior = con trỏ từ cửa sổ con ra cha, không phải đổi
-             * cửa sổ. */
-            if (e->mode != NotifyNormal || e->detail == NotifyInferior) break;
+             * cửa sổ. Vẫn nhận NotifyUngrab: kéo chuột (giữ nút) sang cửa sổ
+             * khác chỉ sinh Enter lúc nhả nút; chuột đứng yên thì hover lock
+             * chặn. */
+            if (e->mode == NotifyGrab || e->detail == NotifyInferior) break;
             if (hover_locked(e)) break;
             if (FOCUS_MODE == 1) break; /* focus=click: no hover focus */
             last_evtime = e->time; /* hover focus uses its own crossing time */
