@@ -206,10 +206,12 @@ void sys_vol_read(void) {
     else vol_job_next();
 }
 /* Optimistic display: shift the cached % by delta so the bar tracks the
- * wheel in real time. Never blocks, never spawns; the next 1s tick
- * (sys_vol_update) re-samples the true value and reconciles. */
+ * wheel in real time. Never blocks, never spawns. An in-flight sample
+ * predates the change, so drop it; the setter defers the next one. */
 void sys_vol_adjust(int delta) {
-    if (!delta || !vol_cache[0] || !strncmp(vol_cache, "MUTE", 4)) return;
+    if (!delta || !vol_cache[0]) return;
+    if (vol_fd >= 0) vol_job_close(1);
+    if (!strncmp(vol_cache, "MUTE", 4)) return;
     char *end = NULL;
     long cur = strtol(vol_cache, &end, 10);
     if (end == vol_cache || *end != '%') return;

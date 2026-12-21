@@ -350,8 +350,9 @@ static void k_compositor(int unused) {
     }
     untrap_errors(dpy);
 }
-/* Volume interaction: fire-and-forget setters. vol_ts = 0 forces the 1s
- * tick to re-sample so the bar refreshes promptly (no blocking sample here).
+/* Volume interaction: fire-and-forget setters. The bar shows the new value
+ * at once (sys_vol_adjust); the re-sample waits 1s so it reads the value
+ * after the setter is done, not before.
  * k_vol_delta() applies an arbitrary accumulated step in ONE spawn: the
  * wheel path coalesces a scroll burst into a single call, so a fast flick
  * doesn't fork an amixer/wpctl/pactl per queued ButtonPress. */
@@ -368,10 +369,10 @@ void k_vol_delta(int delta) {
     char *wp[] = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", step_pw, NULL };
     char *pa[] = { "pactl", "set-sink-volume", "@DEFAULT_SINK@", step_pa, NULL };
     spawn(vol_set_cmd(am, wp, pa));
-    vol_ts = 0;
+    vol_ts = time(NULL) + 1;
 }
-void k_vol_up(int unused)   { (void)unused; k_vol_delta(5); }
-void k_vol_down(int unused) { (void)unused; k_vol_delta(-5); }
+void k_vol_up(int unused)   { (void)unused; sys_vol_adjust(1); k_vol_delta(1); drawbar(); }
+void k_vol_down(int unused) { (void)unused; sys_vol_adjust(-1); k_vol_delta(-1); drawbar(); }
 void k_vol_mute(int unused) {
     (void)unused;
     spawn(vol_set_cmd(vol_mute_am, vol_mute_wp, vol_mute_pa));

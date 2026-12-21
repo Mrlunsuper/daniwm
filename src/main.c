@@ -476,11 +476,11 @@ int main(int argc, char **argv) {
      * A fast flick queues several Button4/5 events; spawning one amixer
      * per notch (old behavior) forks a storm and races the setters. Instead
      * accumulate the signed % and flush ONE command (k_vol_delta) once the
-     * burst quiets down, then paint an optimistic bar right away while the
-     * next 1s tick reconciles with the real sampled value. */
+     * burst quiets down. The bar label moves on every notch (optimistic);
+     * a later 1s tick reconciles it with the real sampled value. */
     static int vol_pend = 0;          /* accumulated %, signed; 0 = idle */
     static long long vol_due_ms = 0;  /* CLOCK_MONOTONIC ms when flush is due */
-    enum { VOL_STEP = 5, VOL_FLUSH_MS = 60 };
+    enum { VOL_STEP = 1, VOL_FLUSH_MS = 60 };
     for (;;) {
         /* A steady event stream must not starve overview highlight frames. */
         if (overview_next_ms() == 0) overview_tick();
@@ -531,12 +531,11 @@ int main(int argc, char **argv) {
                 if (!vol_pend || ms_now() < vol_due_ms) continue; /* else flush now */
             }
             if (ret == 0) {
-                sys_vol_update(); tray_poll(); rename_tick();
                 if (vol_pend && ms_now() >= vol_due_ms) {
                     int d = vol_pend; vol_pend = 0;
                     k_vol_delta(d);       /* one spawn for the whole batch */
-                    sys_vol_adjust(d);    /* optimistic bar, reconciled next tick */
                 }
+                sys_vol_update(); tray_poll(); rename_tick();
                 drawbar();
             }
             else {
@@ -862,10 +861,10 @@ int main(int argc, char **argv) {
                  * loop) — a fast flick no longer forks per queued event */
                 if (e->button == Button4) {
                     if (ws_hit((int)e->x) >= 0) view((curws - 1 + NWS) % NWS);
-                    else { vol_pend += VOL_STEP; vol_due_ms = ms_now() + VOL_FLUSH_MS; }
+                    else { vol_pend += VOL_STEP; vol_due_ms = ms_now() + VOL_FLUSH_MS; sys_vol_adjust(VOL_STEP); drawbar(); }
                 } else if (e->button == Button5) {
                     if (ws_hit((int)e->x) >= 0) view((curws + 1) % NWS);
-                    else { vol_pend -= VOL_STEP; vol_due_ms = ms_now() + VOL_FLUSH_MS; }
+                    else { vol_pend -= VOL_STEP; vol_due_ms = ms_now() + VOL_FLUSH_MS; sys_vol_adjust(-VOL_STEP); drawbar(); }
                 }
                 else if (e->button == Button2 || e->button == Button3) {
                     if (on_vol) {
