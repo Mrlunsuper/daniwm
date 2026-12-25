@@ -142,6 +142,7 @@ void drag_motion(int px, int py) {
     dx = px - drag.px; dy = py - drag.py;
     int dz = S(4); if (dz < 2) dz = 2;
     if (abs(dx) < dz && abs(dy) < dz) return;
+    if (c->ws != curws) return; /* a key switched the workspace mid-drag */
 
     if (drag.mode == 2 && drag.tiled0 && LAYOUT == L_TILE && c->ws == curws) {
         int ax, ay, aw, ah;
@@ -260,15 +261,15 @@ void drag_end(int px, int py) {
     Window swapt = drag.swap_target;
     drag.win = None; drag.mode = 0; drag.swap_target = None;
     if (c) {
-        if (mode == 1) {
+        if (swapt != None) swap_highlight(swapt, 0);
+        if (mode == 1 && c->ws == curws) {
             int newmon = mon_at(px, py);
             Client *t = NULL;
             /* bspwm swap: dropped onto another tile on the same monitor
              * in tile layout -> exchange tiling positions, both stay tiled.
              * Dropped elsewhere -> legacy behavior (float / cross-mon re-tile). */
-            if (tiled0 && newmon == mon0 && LAYOUT == L_TILE && c->ws == curws)
+            if (tiled0 && newmon == mon0 && LAYOUT == L_TILE)
                 t = tiled_at(c, px, py);
-            if (swapt != None) swap_highlight(swapt, 0);
             c->mon = newmon;
             if (t) {
                 swap_order(c, t);
@@ -286,6 +287,6 @@ void drag_end(int px, int py) {
         layout_animation_suppress(1);
         arrange();
         layout_animation_suppress(0);
-        focus(c);
+        if (c->ws == curws) focus(c); /* never focus a hidden window */
     }
 }
