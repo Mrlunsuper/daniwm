@@ -718,8 +718,8 @@ int main(int argc, char **argv) {
                 break;
             }
             Client *c = find(e->window);
-            if (!c || c->floating) {
-                if (c && c->floating) {
+            if (!c || (c->floating && !c->fullscreen)) {
+                if (c) {
                     if (e->value_mask & CWX) c->fx = wc.x;
                     if (e->value_mask & CWY) c->fy = wc.y;
                     if (e->value_mask & CWWidth) c->fw = wc.width;
@@ -736,7 +736,8 @@ int main(int argc, char **argv) {
                  * honoring CWStackMode here let a tiled window slip under or
                  * over its twins, and briefly above a floating client until
                  * the next arrange. Geometry is rejected too (ICCCM §4.1.5),
-                 * so the client only gets a synthetic ConfigureNotify. */
+                 * so the client only gets a synthetic ConfigureNotify.
+                 * Fullscreen: the same, and a float keeps its old size. */
                 XWindowAttributes ca;
                 if (XGetWindowAttributes(dpy, e->window, &ca)) {
                     XEvent cn;
