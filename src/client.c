@@ -661,10 +661,10 @@ void manage(Window w) {
         if (rulesize) {
             fw = rulesize->fwpct ? aw * rulesize->fw / 100 : S(rulesize->fw);
             fh = rulesize->fhpct ? ah * rulesize->fh / 100 : S(rulesize->fh);
-            if (fw > aw) fw = aw;
-            if (fh > ah) fh = ah;
         } else if (tiny || isscratchpad(w)) { fw = aw * 2 / 3; fh = ah * 2 / 3; }
         else { fw = a.width > 0 ? a.width : aw / 2; fh = a.height > 0 ? a.height : ah / 2; }
+        if (fw > aw) fw = aw; /* a dialog larger than the screen */
+        if (fh > ah) fh = ah;
         c->fx = ax + (aw - fw) / 2;
         c->fy = ay + (ah - fh) / 2;
         c->fw = fw;
