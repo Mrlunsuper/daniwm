@@ -812,13 +812,18 @@ int main(int argc, char **argv) {
                         if (fs_prop != c->fullscreen) {
                             setfullscreen(c, fs_prop);
                         } else if (da_prop && !c->urgent && c != sel) {
-                            set_urgent(c, 1);
+                            /* The app wrote DA itself. Writing it again here
+                             * could undo a delete that the app sends next. */
+                            c->urgent = 1;
+                            if (c->hidden) ewmh_update_state(c); /* put HIDDEN back */
+                            drawbar();
                         } else if (!da_prop && c->urgent) {
                             /* DA removal clears unless XUrgencyHint holds. */
                             XWMHints *wmh = XGetWMHints(dpy, c->win);
-                            int hint_urg = wmh ? !!(wmh->flags & XUrgencyHint) : 0;
+                            c->urgent = wmh ? !!(wmh->flags & XUrgencyHint) : 0;
                             if (wmh) XFree(wmh);
-                            if (!hint_urg) set_urgent(c, 0);
+                            if (c->urgent || c->hidden) ewmh_update_state(c);
+                            drawbar();
                         }
                         break;
                     }
