@@ -768,7 +768,8 @@ static void scan_dir(const char *dir, const char *prefix, unsigned depth) {
             if (len + 1 < sizeof(id)) { id[len] = '-'; id[len + 1] = 0; scan_dir(path, id, depth + 1); }
         } else {
             size_t len = strlen(id);
-            if (len > 8 && !strcmp(id + len - 8, ".desktop") && reserve_desktop_id(id))
+            if (len > 8 && !strcmp(id + len - 8, ".desktop") &&
+                !stat(path, &st) && S_ISREG(st.st_mode) && reserve_desktop_id(id))
                 scan_desktop(path);
         }
     }
@@ -1118,17 +1119,17 @@ static size_t read_selection(int clipboard, char *out, size_t cap) {
             r = read(pfd[0], tmp, sizeof(tmp));
             if (r < 0 && errno == EINTR) continue;
             if (r <= 0) { done = 1; break; }
-            if (len < cap - 1) {   /* keep the start; read the rest to EOF */
-                size_t k = (size_t)r < cap - 1 - len ? (size_t)r : cap - 1 - len;
-                memcpy(out + len, tmp, k);
-                len += k;
-            }
+            size_t k = (size_t)r < cap - 1 - len ? (size_t)r : cap - 1 - len;
+            memcpy(out + len, tmp, k);
+            len += k;
+            if (len == cap - 1) break;   /* full: keep the start, drop the rest */
             i--;   /* data keeps the deadline open */
         }
         close(pfd[0]);
         if (!done) kill(-pid, SIGKILL);
         while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
         out[len] = 0;
+        if (len == cap - 1) return len;
         if (done && WIFEXITED(st) && WEXITSTATUS(st) == 0 && len) return len;
         /* Missing, failed or timed out: try the next tool. */
     }
@@ -1721,8 +1722,14 @@ static void load_gtk_icon_theme(void) {
     }
     fclose(f);
 }
+/* A FIFO or device would block or never end. */
+static int is_regular(const char *path) {
+    struct stat st;
+    return !stat(path, &st) && S_ISREG(st.st_mode);
+}
 static int file_is_png(const char *path) {
     unsigned char sig[4];
+    if (!is_regular(path)) return 0;
     FILE *f = fopen(path, "rb");
     size_t r;
     if (!f) return 0;
@@ -1741,7 +1748,7 @@ static const char *find_icon_file(const char *icon, char *out, size_t n) {
     int nd = 0, nt = 0;
     out[0] = 0;
     if (!icon || !*icon) return NULL;
-    if (icon[0] == '/') { snprintf(out, n, "%.200s", icon); return out; }
+    if (icon[0] == '/') { snprintf(out, n, "%.200s", icon); return is_regular(out) ? out : NULL; }
     if (!icon_key(icon, key, sizeof(key))) return NULL;
     if (xdg && *xdg) snprintf(udir, sizeof(udir), "%s/icons", xdg);
     else if (home && *home) snprintf(udir, sizeof(udir), "%s/.local/share/icons", home);
