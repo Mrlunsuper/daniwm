@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stub: keep a test WM away from the real user session.
+exit 0

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stub: never touch the real speakers.
+exit 1
