@@ -614,6 +614,14 @@ unsigned long border_pixel(const Client *c) {
 }
 
 /* ---- manage ---- */
+/* min size == max size: a tile would stretch it */
+static int is_fixed_size(Window w) {
+    XSizeHints h;
+    long got;
+    return XGetWMNormalHints(dpy, w, &h, &got) &&
+           (h.flags & PMinSize) && (h.flags & PMaxSize) && h.min_width > 0 && h.min_height > 0 &&
+           h.min_width == h.max_width && h.min_height == h.max_height;
+}
 void manage(Window w) {
     overview_hide(0);
     if (w == bar || w == traywin || tray_has(w)) return;
@@ -636,7 +644,7 @@ void manage(Window w) {
     /* Inherit only a real workspace, never the parked scratchpad sentinel.
      * Explicit rules override inheritance; _NET_WM_DESKTOP overrides rules,
      * as before (also preserves desktop assignment across WM restarts). */
-    int rulefloat = 0, rulews = curws, rulelayout = -1;
+    int rulefloat = -1, rulews = curws, rulelayout = -1;
     const Rule *rulesize = NULL;
     if (parent) {
         if (parent->ws >= 0 && parent->ws < NWS) rulews = parent->ws;
@@ -650,7 +658,8 @@ void manage(Window w) {
      * swallowed) and re-probe before attach; a dead window frees the
      * struct instead of haunting the client list. */
     trap_errors(dpy);
-    c->floating = istransient || ewmh_isfloating_type(w) || rulefloat;
+    c->floating = istransient || ewmh_isfloating_type(w) ||
+                  (rulefloat < 0 ? is_fixed_size(w) : rulefloat);
     {
         /* Centered float box; a tiled window uses it when it floats later. */
         int ax, ay, aw, ah;
