@@ -755,10 +755,11 @@ void drawbar(void) {
      * collapses into a "+N" chip so we never paint over sysmon. */
     if (BAR_SHOW_TASKS) {
         Client *tasks[MAXTASKHIT];
-        int nt = 0, ntotal = 0;
+        int nt = 0, ntotal = 0, isel = 0;
         for (Client *c = clients; c; c = c->next) {
             if (c->ws != curws) continue;
             ntotal++;
+            if (c == sel && nt < MAXTASKHIT) isel = nt;
             if (nt < MAXTASKHIT) tasks[nt++] = c;
         }
         int gap = S(BAR_WS_TASK_GAP); /* dead zone after ws/layout: no hitbox */
@@ -781,6 +782,8 @@ void drawbar(void) {
             }
             /* last slot becomes "+N" only when tasks truly overflow */
             if (ntotal > slots) overflow = ntotal - slots + 1;
+            /* scroll so that the focused window is never inside the chip */
+            int first = overflow && isel > slots - 2 ? isel - (slots - 2) : 0;
             int bw = avail / slots;
             if (fixed && bw > fixed) bw = fixed;
             int tpad = S(BAR_TASK_PAD);
@@ -795,7 +798,7 @@ void drawbar(void) {
                     bar_text(&barcol.ws_emp, bx + (bw - cw) / 2, baseline, chip);
                     continue; /* chip is display-only: no hitbox */
                 }
-                Client *c = tasks[i];
+                Client *c = tasks[first + i];
                 int is_sel = (c == sel);
                 XftColor *task_acttx = h_task_act_tx ? &barcol.task_acttx
                                      : h_ws_act_tx ? &barcol.ws_acttx : &barcol.ws_occ;
