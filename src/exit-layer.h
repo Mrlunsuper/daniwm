@@ -26,6 +26,7 @@ typedef struct {
     int radius, bw; /* rounded corners (0 = square) and border width */
     int argb;       /* depth 32: may have see-through pixels */
     double alpha, dim;
+    double shadow;  /* shadow strength at detach, 0 = none */
     Animation animation;
 } ExitLayer;
 typedef struct {

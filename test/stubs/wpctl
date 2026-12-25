@@ -1,0 +1,4 @@
+#!/bin/sh
+# Test stub: never touch the real speakers.
+[ "$1" = get-volume ] && echo "Volume: 0.42"
+exit 0

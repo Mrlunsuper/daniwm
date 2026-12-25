@@ -2,6 +2,8 @@
 #include "../src/config.c"
 #include <assert.h>
 
+int wallcolor_key_ok(const char *key) { (void)key; return 1; } /* wallcolor.c is not linked */
+
 static void scalar(const char *key, const char *value) {
     char k[64], v[128];
     snprintf(k, sizeof(k), "%s", key);

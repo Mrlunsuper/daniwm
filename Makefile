@@ -12,7 +12,7 @@ CFLAGS  += -Wformat=2 -Wformat-security
 CFLAGS  += $(shell pkg-config --cflags xft 2>/dev/null)
 CFLAGS  += -MMD -MP
 LDFLAGS ?= -lX11 -lXi -lXinerama -lXrandr
-LDFLAGS += $(shell pkg-config --libs xft 2>/dev/null)
+LDFLAGS += $(shell pkg-config --libs xft fontconfig 2>/dev/null)
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 
 # XPresent (hardware vsync) cho dani-comp: ưu tiên header hệ thống, kế đến

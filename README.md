@@ -448,7 +448,7 @@ number fallback; bar cells auto-grow, reload applies live, published via
 bar; hidden if the font lacks it; EWMH names stay plain for pagers),
 `font` (fontconfig pattern, e.g. `monospace:size=11`, `JetBrainsMono Nerd Font Mono:size=10`;
 default `monospace:size=10`, fallbacks built in: Nerd Fonts for icons, then
-`Noto Sans`/`DejaVu Sans`/`Sans`; without a Nerd Font the sysmon falls back to `C/M/B/V` letters),
+the best installed font that has the character; without a Nerd Font the sysmon falls back to `C/M/B/V` letters),
 `bar_ws_style` (`pill` default | `underline` | `block` = old full-height fill),
 `bar_gap` (0–8, default 3 — spaces around the separator between right-side modules),
 `bar_sep_str` (default `·` — right-module separator, empty = spaces only),
@@ -515,6 +515,7 @@ bind = mod+3:ws3
 ```
 
 `rule = class:title:float:ws[:layout[:size]]` (`*` = any, float = `float`|`tile`, ws 1-based, ≤ `workspaces`; optional layout = `tile`|`monocle`; optional size for floating windows = `WxH` in pixels, such as `1000x650`, or a percent of the work area, such as `60%x70%`. Without size, the window keeps the size that the app asks for).
+A window whose minimum size equals its maximum size floats, unless a rule matches it.
 `opacity = class:pct` sets `_NET_WM_WINDOW_OPACITY` (1..100) on windows whose class or instance contains `class`. The last match wins. Reload applies it to open windows. A rule replaces a value that the app set. If you remove the rule and reload, the property is deleted. It needs `compositor = 1`.
 `blur = class` blurs what is behind matching windows (sets `_KDE_NET_WM_BLUR_BEHIND_REGION`; apps that set it themselves are blurred too). `blur_strength = 1..4` (default 3). Both need `compositor = 1`, and the window must be translucent to show the blur. Fullscreen, shaped, dock and overview windows are never blurred.
 `bind = mod+key:action` (modifiers `mod/super/alt/ctrl/shift` + X keysym;

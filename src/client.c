@@ -84,14 +84,55 @@ void swap_order(Client *a, Client *b) {
     else { *pa = b; b->next = ta; *pb = a; a->next = tb; }
 }
 
+/* ---- popups ----
+ * Mapped override-redirect windows (menus, notifications, dani-run), kept
+ * from root Map/Unmap events. Managed windows are never raised over them. */
+static Window *popups = NULL;
+static unsigned npopups = 0, cappopups = 0;
+static int is_popup(Window w) {
+    for (unsigned i = 0; i < npopups; i++) if (popups[i] == w) return 1;
+    return 0;
+}
+void popup_add(Window w) {
+    if (w == bar || w == traywin || is_popup(w)) return;
+    if (ewmh_isdock(w)) return; /* a panel stays under fullscreen windows */
+    if (npopups == cappopups) {
+        unsigned nc = cappopups ? cappopups * 2 : 8;
+        Window *np = realloc(popups, nc * sizeof(*np));
+        if (!np) return;
+        popups = np; cappopups = nc;
+    }
+    popups[npopups++] = w;
+}
+void popup_del(Window w) {
+    for (unsigned i = 0; i < npopups; i++)
+        if (popups[i] == w) { popups[i] = popups[--npopups]; return; }
+}
+/* Raise a managed window, but keep it under the popups. A popup below every
+ * client (a desktop widget) does not count. */
+void raise_win(Window w) {
+    Window r, p, *kids = NULL, above = None;
+    unsigned nk = 0;
+    int seen = 0;
+    if (npopups && XQueryTree(dpy, root, &r, &p, &kids, &nk) && kids)
+        for (unsigned i = 0; i < nk && above == None; i++) {
+            if (!seen) seen = find(kids[i]) != NULL;
+            else if (is_popup(kids[i])) above = kids[i];
+        }
+    if (kids) XFree(kids);
+    if (above == None) { XRaiseWindow(dpy, w); return; }
+    XWindowChanges wc = { .sibling = above, .stack_mode = Below };
+    XConfigureWindow(dpy, w, CWSibling | CWStackMode, &wc);
+}
+
 /* ---- actions ---- */
 /* Stacking: docks/panels always on top of normal windows, fullscreen above
  * everything (covers bar/panels). _NET_WM_STATE_ABOVE windows (e.g. dani-run)
  * are raised last so they stay above everything including docks/fullscreen. */
 void keep_docks_on_top(void) {
-    for (Dock *d = docks; d; d = d->next) XRaiseWindow(dpy, d->win);
+    for (Dock *d = docks; d; d = d->next) raise_win(d->win);
     for (Client *c = clients; c; c = c->next)
-        if (c->ws == curws && c->fullscreen) XRaiseWindow(dpy, c->win);
+        if (c->ws == curws && c->fullscreen) raise_win(c->win);
     /* Raise _NET_WM_STATE_ABOVE windows (override_redirect popups like dani-run)
      * above everything else. */
     if (A_NET_WM_STATE_ABOVE != None) {
@@ -99,8 +140,10 @@ void keep_docks_on_top(void) {
         unsigned nch = 0;
         if (XQueryTree(dpy, root, &rwin, &parent, &ch, &nch)) {
             for (unsigned i = 0; i < nch; i++)
-                if (ewmh_hasstate(ch[i], A_NET_WM_STATE_ABOVE))
-                    XRaiseWindow(dpy, ch[i]);
+                if (ewmh_hasstate(ch[i], A_NET_WM_STATE_ABOVE)) {
+                    if (find(ch[i])) raise_win(ch[i]);
+                    else XRaiseWindow(dpy, ch[i]);
+                }
             if (ch) XFree(ch);
         }
     }
@@ -117,6 +160,18 @@ void clamp_float_geom(int *x, int *y, int *w, int *h) {
     if (*h < 1) *h = 1;
     if (*w > maxw) *w = maxw;
     if (*h > maxh) *h = maxh;
+}
+/* Keep a saved float box inside the work area of its monitor, so a window
+ * that starts to float does not cover the bar. */
+static void fit_float(Client *c) {
+    int ax, ay, aw, ah, b = 2 * S(BORDER);
+    getarea(c->mon, &ax, &ay, &aw, &ah);
+    if (c->fw > aw - b) c->fw = aw - b;
+    if (c->fh > ah - b) c->fh = ah - b;
+    if (c->fx + c->fw + b > ax + aw) c->fx = ax + aw - c->fw - b;
+    if (c->fy + c->fh + b > ay + ah) c->fy = ay + ah - c->fh - b;
+    if (c->fx < ax) c->fx = ax;
+    if (c->fy < ay) c->fy = ay;
 }
 /* ICCCM WM_HINTS input gate: NoInput windows keep sel/active but never
  * receive XSetInputFocus. Missing hints or missing InputHint means input. */
@@ -185,7 +240,7 @@ static void focus_ex(Client *c, int raise) {
     }
     if (raise && (c->floating || c->fullscreen)) {
         trap_errors(dpy);
-        XRaiseWindow(dpy, c->win);
+        raise_win(c->win);
         untrap_errors(dpy);
         keep_docks_on_top();
     }
@@ -392,10 +447,10 @@ void toggle_floating_sel(void) {
                 sel->fx = wa.x; sel->fy = wa.y; sel->fw = wa.width; sel->fh = wa.height;
             }
         }
-        clamp_float_geom(&sel->fx, &sel->fy, &sel->fw, &sel->fh);
+        fit_float(sel);
         if (sel->fw > 0 && sel->fh > 0)
             XMoveResizeWindow(dpy, sel->win, sel->fx, sel->fy, (unsigned)sel->fw, (unsigned)sel->fh);
-        XRaiseWindow(dpy, sel->win);
+        raise_win(sel->win);
         keep_docks_on_top();
     }
     arrange();
@@ -560,6 +615,14 @@ unsigned long border_pixel(const Client *c) {
 }
 
 /* ---- manage ---- */
+/* min size == max size: a tile would stretch it */
+static int is_fixed_size(Window w) {
+    XSizeHints h;
+    long got;
+    return XGetWMNormalHints(dpy, w, &h, &got) &&
+           (h.flags & PMinSize) && (h.flags & PMaxSize) && h.min_width > 0 && h.min_height > 0 &&
+           h.min_width == h.max_width && h.min_height == h.max_height;
+}
 void manage(Window w) {
     overview_hide(0);
     if (w == bar || w == traywin || tray_has(w)) return;
@@ -582,7 +645,7 @@ void manage(Window w) {
     /* Inherit only a real workspace, never the parked scratchpad sentinel.
      * Explicit rules override inheritance; _NET_WM_DESKTOP overrides rules,
      * as before (also preserves desktop assignment across WM restarts). */
-    int rulefloat = 0, rulews = curws, rulelayout = -1;
+    int rulefloat = -1, rulews = curws, rulelayout = -1;
     const Rule *rulesize = NULL;
     if (parent) {
         if (parent->ws >= 0 && parent->ws < NWS) rulews = parent->ws;
@@ -590,30 +653,34 @@ void manage(Window w) {
     }
     matchrules(w, &rulefloat, &rulews, &rulelayout, &rulesize);
     { int d = ewmh_read_desktop(w); if (d >= 0 && d < NWS) rulews = d; }
-    c->fx = a.x; c->fy = a.y; c->fw = a.width; c->fh = a.height;
     c->cfact = 1.0f;
     /* ghost-manage race: the window can die between the probe above and
      * attach() below. Trap this window's X calls (errors get logged, not
      * swallowed) and re-probe before attach; a dead window frees the
      * struct instead of haunting the client list. */
     trap_errors(dpy);
-    if (istransient || ewmh_isfloating_type(w) || rulefloat) {
-        c->floating = 1;
+    c->floating = istransient || ewmh_isfloating_type(w) ||
+                  (rulefloat < 0 ? is_fixed_size(w) : rulefloat);
+    {
+        /* Centered float box; a tiled window uses it when it floats later. */
         int ax, ay, aw, ah;
         getarea(c->mon, &ax, &ay, &aw, &ah);
         int fw, fh;
+        /* Tiled apps often still have a tiny placeholder size here. */
+        int tiny = !c->floating && (a.width < 100 || a.height < 100);
         if (rulesize) {
             fw = rulesize->fwpct ? aw * rulesize->fw / 100 : S(rulesize->fw);
             fh = rulesize->fhpct ? ah * rulesize->fh / 100 : S(rulesize->fh);
-            if (fw > aw) fw = aw;
-            if (fh > ah) fh = ah;
-        } else if (isscratchpad(w)) { fw = aw * 2 / 3; fh = ah * 2 / 3; }
+        } else if (tiny || isscratchpad(w)) { fw = aw * 2 / 3; fh = ah * 2 / 3; }
         else { fw = a.width > 0 ? a.width : aw / 2; fh = a.height > 0 ? a.height : ah / 2; }
+        if (fw > aw) fw = aw; /* a dialog larger than the screen */
+        if (fh > ah) fh = ah;
         c->fx = ax + (aw - fw) / 2;
         c->fy = ay + (ah - fh) / 2;
         c->fw = fw;
         c->fh = fh;
-        XMoveResizeWindow(dpy, w, c->fx, c->fy, (unsigned)c->fw, (unsigned)c->fh);
+        if (c->floating)
+            XMoveResizeWindow(dpy, w, c->fx, c->fy, (unsigned)c->fw, (unsigned)c->fh);
     }
     if (ewmh_hasstate(w, A_NET_WM_STATE_FS)) c->fullscreen = 1;
     if (ewmh_hasstate(w, A_NET_WM_STATE_DA)) c->urgent = 1;

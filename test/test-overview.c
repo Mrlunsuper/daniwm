@@ -91,6 +91,7 @@ int untrap_errors(Display *d) { (void)d; assert(trapped); trapped=0; return trap
 #define XUngrabKeyboard(...) (ungrabs++, 0)
 #define XMapRaised(...) 0
 #define XRaiseWindow(d,w) (last_raised=(w),0)
+void raise_win(Window w) { XRaiseWindow(dpy,w); }
 #define XSetForeground(...) 0
 #define XFillRectangle(d,p,g,x,y,w,h) fill_rect(w,h)
 #define XFillArc(d,p,g,x,y,w,h,a,b) fill_rect(w,h)

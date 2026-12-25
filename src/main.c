@@ -296,6 +296,37 @@ static long long ms_now(void) {
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* ---- wheel-volume coalescing ----
+ * A fast flick queues several Button4/5 events; spawning one amixer
+ * per notch (old behavior) forks a storm and races the setters. Instead
+ * accumulate the signed % and flush ONE command (k_vol_delta) once the
+ * burst quiets down. The bar label moves on every notch (optimistic);
+ * a later 1s tick reconciles it with the real sampled value. */
+enum { VOL_STEP = 1, VOL_FLUSH_MS = 60, TICK_MS = 1000 };
+static int vol_pend = 0;          /* accumulated %, signed; 0 = idle */
+static long long vol_due_ms = 0;  /* CLOCK_MONOTONIC ms when flush is due */
+static long long tick_due_ms = 0; /* next 1s tick (clock, volume, tray, rename) */
+
+/* Run the timers that are due. They use deadlines, so a steady event stream
+ * cannot starve them. Returns 1 when something ran. */
+static int run_timers(void) {
+    long long now = ms_now();
+    int ran = 0;
+    if (vol_pend && now >= vol_due_ms) {
+        int d = vol_pend; vol_pend = 0;
+        k_vol_delta(d);           /* one spawn for the whole batch */
+        ran = 1;
+    }
+    if (now >= tick_due_ms) {
+        tick_due_ms = now + TICK_MS;
+        if (!vol_pend) sys_vol_update(); /* the real level lags behind the wheel */
+        tray_poll(); rename_tick();
+        drawbar();
+        ran = 1;
+    }
+    return ran;
+}
+
 int main(int argc, char **argv) {
 
     if (argc > 0 && argv && argv[0] && *argv[0])
@@ -386,7 +417,11 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < nk; i++) {
             XWindowAttributes a;
             if (kids[i] == bar || kids[i] == traywin) continue;
-            if (!XGetWindowAttributes(dpy, kids[i], &a) || a.override_redirect) continue;
+            if (!XGetWindowAttributes(dpy, kids[i], &a)) continue;
+            if (a.override_redirect) {
+                if (a.map_state == IsViewable) popup_add(kids[i]);
+                continue;
+            }
             if (a.map_state == IsViewable) { manage(kids[i]); continue; }
             /* Hidden window carrying our desktop hint was managed before the
              * restart (lives on another workspace): adopt it back. Windows
@@ -472,47 +507,37 @@ int main(int argc, char **argv) {
     int rfd = rename_fd();
     int select_errs = 0;
 
-    /* ---- wheel-volume coalescing ----
-     * A fast flick queues several Button4/5 events; spawning one amixer
-     * per notch (old behavior) forks a storm and races the setters. Instead
-     * accumulate the signed % and flush ONE command (k_vol_delta) once the
-     * burst quiets down. The bar label moves on every notch (optimistic);
-     * a later 1s tick reconciles it with the real sampled value. */
-    static int vol_pend = 0;          /* accumulated %, signed; 0 = idle */
-    static long long vol_due_ms = 0;  /* CLOCK_MONOTONIC ms when flush is due */
-    enum { VOL_STEP = 1, VOL_FLUSH_MS = 60 };
     for (;;) {
         /* A steady event stream must not starve overview highlight frames. */
         if (overview_next_ms() == 0) overview_tick();
         if (bar_slide_next_ms() == 0) drawbar();
+        run_timers();
         if (!XPending(dpy)) arrange_flush(); /* queue drained: one relayout */
         while (!XPending(dpy)) {
-            /* 1s tick for clock; shorter sleep while a vol batch is due */
+            if (run_timers()) continue;
             fd_set rfds; FD_ZERO(&rfds); FD_SET(xfd, &rfds);
             int nfds = xfd + 1;
             if (rfd >= 0) { FD_SET(rfd, &rfds); if (rfd + 1 > nfds) nfds = rfd + 1; }
             int vfd = sys_vol_fd();
             if (vfd >= 0) { FD_SET(vfd, &rfds); if (vfd + 1 > nfds) nfds = vfd + 1; }
             struct timeval tv;
-            if (vol_pend) {
-                long long rem = vol_due_ms - ms_now();
+            {
+                long long due = vol_pend && vol_due_ms < tick_due_ms ? vol_due_ms : tick_due_ms;
+                long long rem = due - ms_now();
                 if (rem < 0) rem = 0;
                 tv.tv_sec = rem / 1000; tv.tv_usec = (long)(rem % 1000) * 1000;
-            } else { tv.tv_sec = 1; tv.tv_usec = 0; }
+            }
             /* Overview highlight frames run only while the selection moves. */
             long ov = overview_next_ms();
             if (ov == 0) { overview_tick(); continue; }
-            int ov_due = 0;
             if (ov >= 0 && ov * 1000 < (long)tv.tv_sec * 1000000 + tv.tv_usec) {
                 tv.tv_sec = ov / 1000; tv.tv_usec = (ov % 1000) * 1000;
-                ov_due = 1;
             }
             /* Bar ws indicator slide frames, same idea. */
             long bs = bar_slide_next_ms();
             if (bs == 0) { drawbar(); continue; }
             if (bs >= 0 && bs * 1000 < (long)tv.tv_sec * 1000000 + tv.tv_usec) {
                 tv.tv_sec = bs / 1000; tv.tv_usec = (bs % 1000) * 1000;
-                ov_due = 1;
             }
             int ret = select(nfds, &rfds, NULL, NULL, &tv);
             if (ret < 0) {
@@ -525,28 +550,14 @@ int main(int argc, char **argv) {
                 break; /* fall through to blocking XNextEvent */
             }
             select_errs = 0;
-            if (ret == 0 && ov_due) {
-                if (overview_next_ms() == 0) overview_tick();
-                if (bar_slide_next_ms() == 0) drawbar();
-                if (!vol_pend || ms_now() < vol_due_ms) continue; /* else flush now */
+            if (ret == 0) continue; /* a deadline passed: handled at the loop top */
+            if (rfd >= 0 && FD_ISSET(rfd, &rfds)) rename_poll();
+            if (vfd >= 0 && FD_ISSET(vfd, &rfds)) {
+                sys_vol_read();
+                if (sys_vol_fd() < 0) drawbar(); /* fresh sample */
             }
-            if (ret == 0) {
-                if (vol_pend && ms_now() >= vol_due_ms) {
-                    int d = vol_pend; vol_pend = 0;
-                    k_vol_delta(d);       /* one spawn for the whole batch */
-                }
-                sys_vol_update(); tray_poll(); rename_tick();
-                drawbar();
-            }
-            else {
-                if (rfd >= 0 && FD_ISSET(rfd, &rfds)) rename_poll();
-                if (vfd >= 0 && FD_ISSET(vfd, &rfds)) {
-                    sys_vol_read();
-                    if (sys_vol_fd() < 0) drawbar(); /* fresh sample */
-                }
-                if (!XPending(dpy)) continue; /* pipe-only wakeup, no X events */
-                break;
-            }
+            if (!XPending(dpy)) continue; /* pipe-only wakeup, no X events */
+            break;
         }
         XEvent ev;
         XNextEvent(dpy, &ev);
@@ -575,15 +586,20 @@ int main(int argc, char **argv) {
                 if (c->ws == curws && LAYOUT == L_TILE) XMapWindow(dpy, e->window);
                 arrange_later();
                 ewmh_active();
-            } else manage(e->window);
+            } else {
+                raise_win(e->window); /* X puts a new window on top: move it under the popups */
+                manage(e->window);
+            }
             hover_lock_arm();
             break;
         }
         case MapNotify:
             if (tray_has(ev.xmap.window)) { tray_handle_map(ev.xmap.window); break; }
+            if (ev.xmap.event == root && ev.xmap.override_redirect) popup_add(ev.xmap.window);
             break;
         case UnmapNotify: {
             XUnmapEvent *e = &ev.xunmap;
+            popup_del(e->window);
             if (e->window == bar) break;
             if (tray_has(e->window)) { tray_handle_unmap(e->window); break; }
             if (find_dock(e->window)) {
@@ -605,8 +621,12 @@ int main(int argc, char **argv) {
             unmanage(e->window);
             break;
         }
+        case ReparentNotify:
+            tray_handle_reparent(ev.xreparent.window, ev.xreparent.parent);
+            break;
         case SelectionClear: {
             XSelectionClearEvent *e = &ev.xselectionclear;
+            if (e->window != traywin) break; /* from an old tray window */
             tray_handle_selection_clear(e->selection);
             break;
         }
@@ -702,8 +722,8 @@ int main(int argc, char **argv) {
                 break;
             }
             Client *c = find(e->window);
-            if (!c || c->floating) {
-                if (c && c->floating) {
+            if (!c || (c->floating && !c->fullscreen)) {
+                if (c) {
                     if (e->value_mask & CWX) c->fx = wc.x;
                     if (e->value_mask & CWY) c->fy = wc.y;
                     if (e->value_mask & CWWidth) c->fw = wc.width;
@@ -720,7 +740,8 @@ int main(int argc, char **argv) {
                  * honoring CWStackMode here let a tiled window slip under or
                  * over its twins, and briefly above a floating client until
                  * the next arrange. Geometry is rejected too (ICCCM §4.1.5),
-                 * so the client only gets a synthetic ConfigureNotify. */
+                 * so the client only gets a synthetic ConfigureNotify.
+                 * Fullscreen: the same, and a float keeps its old size. */
                 XWindowAttributes ca;
                 if (XGetWindowAttributes(dpy, e->window, &ca)) {
                     XEvent cn;
@@ -800,13 +821,18 @@ int main(int argc, char **argv) {
                         if (fs_prop != c->fullscreen) {
                             setfullscreen(c, fs_prop);
                         } else if (da_prop && !c->urgent && c != sel) {
-                            set_urgent(c, 1);
+                            /* The app wrote DA itself. Writing it again here
+                             * could undo a delete that the app sends next. */
+                            c->urgent = 1;
+                            if (c->hidden) ewmh_update_state(c); /* put HIDDEN back */
+                            drawbar();
                         } else if (!da_prop && c->urgent) {
                             /* DA removal clears unless XUrgencyHint holds. */
                             XWMHints *wmh = XGetWMHints(dpy, c->win);
-                            int hint_urg = wmh ? !!(wmh->flags & XUrgencyHint) : 0;
+                            c->urgent = wmh ? !!(wmh->flags & XUrgencyHint) : 0;
                             if (wmh) XFree(wmh);
-                            if (!hint_urg) set_urgent(c, 0);
+                            if (c->urgent || c->hidden) ewmh_update_state(c);
+                            drawbar();
                         }
                         break;
                     }

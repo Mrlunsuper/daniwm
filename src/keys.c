@@ -389,7 +389,7 @@ static void float_promote(void) {
         sel->fx = wa.x; sel->fy = wa.y; sel->fw = wa.width; sel->fh = wa.height;
     }
     sel->floating = 1;
-    XRaiseWindow(dpy, sel->win);
+    raise_win(sel->win);
     keep_docks_on_top();
 }
 static void float_moveby(int dx, int dy) {

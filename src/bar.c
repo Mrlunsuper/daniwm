@@ -13,6 +13,7 @@
 
 #include "client.h"
 #include "ewmh.h"
+#include "font-fallback.h"
 #include "state.h"
 #include "sysmon.h"
 #include "tray.h"
@@ -28,10 +29,11 @@
 #define ICO_VOL_MID "\U000F0580"
 #define ICO_VOL_HIGH ICO_VOL
 #define ICO_MUTE "\U000F0581"
-#define ICO_BAT_EMPTY "\U000F007A"
-#define ICO_BAT_LOW   "\U000F007B"
-#define ICO_BAT_MID   "\U000F007C"
-#define ICO_BAT_FULL  "\U000F0079"
+/* battery icons for 10%, 20% .. 90%, full */
+static const char *const ICO_BAT_LEVEL[10] = {
+    "\U000F007A", "\U000F007B", "\U000F007C", "\U000F007D", "\U000F007E",
+    "\U000F007F", "\U000F0080", "\U000F0081", "\U000F0082", ICO_BAT,
+};
 #define ICO_BAT_CHG   "\U000F0085"
 #define ICO_TILE "\U000F0640"
 #define ICO_MON  "\U000F0359"
@@ -281,33 +283,14 @@ static void ws_slide_rect(int tx, int tw, int *x, int *w) {
     }
     *x = slide_x; *w = slide_w;
 }
-/* Text fallbacks (Noto/DejaVu/Sans) open lazily on first missing glyph so
- * startup only pays for the main font + 2 Nerd icon fonts. One-shot per
- * bar_style(): after the attempt, misses just use barfont (tofu) instead
- * of re-probing fontconfig on every draw. */
-static int text_fb_done = 0;
-static void ensure_text_fbs(void) {
-    static const char *text_cands[] = { "Noto Sans", "DejaVu Sans", "Sans", NULL };
-    text_fb_done = 1;
-    for (int i = 0; text_cands[i] && bar_nfb < 6; i++) {
-        XftFont *f = XftFontOpenName(dpy, screen, text_cands[i]);
-        if (f) barfont_fbs[bar_nfb++] = f;
-    }
-}
-/* font holding ucs4 u: main first, then first fallback that has it */
+/* Font holding ucs4 u: main first, then the open fallbacks, then the best
+ * installed font (CJK, emoji, symbols). Startup opens no text fallback. */
+static FontMisses bar_misses;
 static XftFont *bar_glyph_font(FcChar32 u) {
     /* fast path: ASCII almost always in the primary font */
     if (u < 0x80 && barfont) return barfont;
     if (barfont && XftCharExists(dpy, barfont, u)) return barfont;
-    for (int i = 0; i < bar_nfb; i++)
-        if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return barfont_fbs[i];
-    if (!text_fb_done) {
-        int before = bar_nfb;
-        ensure_text_fbs();
-        for (int i = before; i < bar_nfb; i++)
-            if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return barfont_fbs[i];
-    }
-    return barfont;
+    return barfont ? font_fallback(dpy, screen, barfont, u, barfont_fbs, &bar_nfb, &bar_misses) : NULL;
 }
 static int utf8_decode(const unsigned char *s, size_t left, FcChar32 *out) {
     unsigned char b0 = s[0];
@@ -359,36 +342,20 @@ static int bar_runs(const char *s, XftColor *c, int x, int y) {
 /* bytes to copy (<= cap-1) ending on a UTF-8 char boundary */
 static size_t utf8_fit_len(const unsigned char *s, size_t n, size_t cap) {
     size_t m = n > cap - 1 ? cap - 1 : n;
-    if (m > 0 && cap > 1) {
-        size_t j = m;
-        while (j > 0 && (s[j - 1] & 0xC0) == 0x80) j--;
-        if (j < m) {
-            unsigned char lead = s[j];
-            size_t want;
-            if (j == 0 && (lead & 0xC0) == 0x80) want = m + 1; /* broken head: drop */
-            else if (lead < 0x80) want = 1;
-            else if ((lead >> 5) == 0x6) want = 2;
-            else if ((lead >> 4) == 0xE) want = 3;
-            else want = 4;
-            if (m - j < want) m = j;
-        }
-    }
+    size_t j = m;
+    while (j > 0 && (s[j - 1] & 0xC0) == 0x80) j--;
+    if (j == 0) return 0; /* empty, or no lead byte at all */
+    unsigned char lead = s[--j];
+    size_t want = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : 4;
+    if (m - j < want) m = j; /* the last char is not complete: drop it */
     return m;
-}
-/* drop the last UTF-8 char from a NUL-terminated string */
-static void utf8_pop(char *s) {
-    size_t n = strlen(s);
-    if (!n) return;
-    size_t j = n - 1;
-    while (j > 0 && (s[j] & 0xC0) == 0x80) j--;
-    s[j] = 0;
 }
 /* module separator: BAR_GAP spaces around BAR_SEP_STR (default "·"),
  * built fresh per draw so measure and draw always use the identical
  * string (alignment stays exact). BAR_GAP = 3 reproduces airy spacing. */
 static void build_msep(char *out, size_t n) {
     int g = BAR_GAP;
-    const char *sep = (BAR_SEP_STR && *BAR_SEP_STR) ? BAR_SEP_STR : SEP_DOT;
+    const char *sep = BAR_SEP_STR ? BAR_SEP_STR : SEP_DOT; /* empty = spaces only */
     size_t slen = strlen(sep);
     size_t k = 0;
     if (g < 0) g = 0;
@@ -416,14 +383,19 @@ static const char *pick_icon(const char *icon_utf8, const char *ascii) {
     if (XftCharExists(dpy, barfont, u)) return icon_utf8;
     for (int i = 0; i < bar_nfb; i++)
         if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return icon_utf8;
+    /* A private-use glyph only makes sense in the Nerd Fonts tried above. */
+    int priv = (u >= 0xE000 && u <= 0xF8FF) || u >= 0xF0000;
+    if (!priv && XftCharExists(dpy, bar_glyph_font(u), u)) return icon_utf8;
     return ascii;
 }
-/* UTF-8 title: _NET_WM_NAME first, XFetchName fallback; never cuts a char */
-static int get_title(Window w, char *buf, size_t cap) {
+/* UTF-8 title: _NET_WM_NAME first, XFetchName fallback; never cuts a char.
+ * cut = the title is longer than buf. */
+static int get_title(Window w, char *buf, size_t cap, int *cut) {
     static Atom a_name = None, a_utf8 = None;
     Atom rt; int rf; unsigned long n, extra;
     unsigned char *data = NULL;
     size_t len = 0;
+    *cut = 0;
     if (cap == 0) return 0;
     buf[0] = 0;
     if (a_name == None) {
@@ -435,6 +407,7 @@ static int get_title(Window w, char *buf, size_t cap) {
             &rt, &rf, &n, &extra, &data) == Success && data) {
         if (rf == 8 && n > 0) {
             len = utf8_fit_len(data, n, cap);
+            *cut = n > cap - 1 || extra > 0;
             memcpy(buf, data, len);
             buf[len] = 0;
         }
@@ -444,12 +417,29 @@ static int get_title(Window w, char *buf, size_t cap) {
         char *nm = NULL;
         if (XFetchName(dpy, w, &nm) && nm && *nm) {
             len = utf8_fit_len((unsigned char *)nm, strlen(nm), cap);
+            *cut = strlen(nm) > cap - 1;
             memcpy(buf, nm, len);
             buf[len] = 0;
         }
         if (nm) XFree(nm);
     }
     return (int)len;
+}
+/* title of w, shortened to maxw pixels; ends in ELLIPSIS when text is lost */
+static int fit_title(Window w, char *buf, size_t cap, int maxw) {
+    int cut;
+    if (get_title(w, buf, cap - (sizeof(ELLIPSIS) - 1), &cut) <= 0) return 0;
+    int w_px = bar_textw(buf), ew = bar_textw(ELLIPSIS);
+    if (!cut && w_px <= maxw) return 1;
+    if (maxw <= ew) return 0;
+    size_t n = strlen(buf);
+    while (n > 0 && w_px > maxw - ew) { /* drop the last char */
+        do n--; while (n > 0 && (buf[n] & 0xC0) == 0x80);
+        w_px -= bar_textw(buf + n);
+        buf[n] = 0;
+    }
+    strcpy(buf + n, ELLIPSIS);
+    return 1;
 }
 void drawbar(void) {
     if (!bar_on || !bar) return;
@@ -686,10 +676,10 @@ void drawbar(void) {
             int custom = ico_bat && strcmp(ico_bat, ICO_BAT);
             if (custom) bi = pick_icon(ico_bat, "B");
             else if (charging) bi = pick_icon(ICO_BAT_CHG, "B");
-            else if (cached_bat < 10) bi = pick_icon(ICO_BAT_EMPTY, "B");
-            else if (cached_bat < 40) bi = pick_icon(ICO_BAT_LOW, "B");
-            else if (cached_bat < 80) bi = pick_icon(ICO_BAT_MID, "B");
-            else bi = pick_icon(ICO_BAT_FULL, "B");
+            else {
+                int lv = (cached_bat + 5) / 10; /* nearest step */
+                bi = pick_icon(ICO_BAT_LEVEL[lv < 1 ? 0 : lv > 10 ? 9 : lv - 1], "B");
+            }
             segs[nsegs].icon = bi;
             snprintf(segs[nsegs].val, sizeof(segs[nsegs].val), "%d%s",
                 cached_bat, cached_bat_chg);
@@ -765,10 +755,11 @@ void drawbar(void) {
      * collapses into a "+N" chip so we never paint over sysmon. */
     if (BAR_SHOW_TASKS) {
         Client *tasks[MAXTASKHIT];
-        int nt = 0, ntotal = 0;
+        int nt = 0, ntotal = 0, isel = 0;
         for (Client *c = clients; c; c = c->next) {
             if (c->ws != curws) continue;
             ntotal++;
+            if (c == sel && nt < MAXTASKHIT) isel = nt;
             if (nt < MAXTASKHIT) tasks[nt++] = c;
         }
         int gap = S(BAR_WS_TASK_GAP); /* dead zone after ws/layout: no hitbox */
@@ -791,6 +782,8 @@ void drawbar(void) {
             }
             /* last slot becomes "+N" only when tasks truly overflow */
             if (ntotal > slots) overflow = ntotal - slots + 1;
+            /* scroll so that the focused window is never inside the chip */
+            int first = overflow && isel > slots - 2 ? isel - (slots - 2) : 0;
             int bw = avail / slots;
             if (fixed && bw > fixed) bw = fixed;
             int tpad = S(BAR_TASK_PAD);
@@ -805,7 +798,7 @@ void drawbar(void) {
                     bar_text(&barcol.ws_emp, bx + (bw - cw) / 2, baseline, chip);
                     continue; /* chip is display-only: no hitbox */
                 }
-                Client *c = tasks[i];
+                Client *c = tasks[first + i];
                 int is_sel = (c == sel);
                 XftColor *task_acttx = h_task_act_tx ? &barcol.task_acttx
                                      : h_ws_act_tx ? &barcol.ws_acttx : &barcol.ws_occ;
@@ -833,29 +826,13 @@ void drawbar(void) {
                                 (unsigned)(bw - S(6) * 2), (unsigned)uh);
                     } /* none = no deco */
                 }
-                char t[128];
-                if (get_title(c->win, t, sizeof(t) - 16) > 0) {
-                    int maxw = bw - tpad * 2;
+                char t[256];
+                if (fit_title(c->win, t, sizeof(t), bw - tpad * 2)) {
                     XftColor *tc = is_sel ? task_acttx
                                  : c->urgent ? &barcol.urgent : task_text;
                     XSetForeground(dpy, bargc, bpx(is_sel ? c_ws_act
                                  : c->urgent ? (h_urgent ? C_URGENT : 0xeb6f92) : c_title));
-                    if (bar_textw(t) <= maxw) {
-                        bar_text(tc, bx + tpad, baseline, t);
-                    } else {
-                        int ew = bar_textw(ELLIPSIS);
-                        if (maxw > ew) {
-                            char tmp[160];
-                            snprintf(tmp, sizeof(tmp), "%.150s", t);
-                            while (tmp[0] && bar_textw(tmp) > maxw - ew) utf8_pop(tmp);
-                            size_t tn = strlen(tmp);
-                            if (tn + 3 < sizeof(tmp) - 1) {
-                                memcpy(tmp + tn, ELLIPSIS, 3);
-                                tmp[tn + 3] = 0;
-                            }
-                            bar_text(tc, bx + tpad, baseline, tmp);
-                        }
-                    }
+                    bar_text(tc, bx + tpad, baseline, t);
                 }
                 if (task_nhit < MAXTASKHIT) {
                     task_hit_x0[task_nhit] = bx;
@@ -866,29 +843,12 @@ void drawbar(void) {
             }
         }
     } else if (sel && BAR_SHOW_TITLE) {
-        char t[128];
-        if (get_title(sel->win, t, sizeof(t) - 16) > 0) {
-            int tx = mode_end + S(BAR_WS_TASK_GAP);
-            int avail = (barw - right_w - trayw - pad_r) - tx - S(8);
-            if (avail > 0) {
-                XSetForeground(dpy, bargc, bpx(c_title));
-                if (bar_textw(t) <= avail) {
-                    bar_text(&barcol.title, tx, baseline, t);
-                } else {
-                    int ew = bar_textw(ELLIPSIS);
-                    if (avail > ew) {
-                        char tmp[160];
-                        snprintf(tmp, sizeof(tmp), "%.150s", t);
-                        while (tmp[0] && bar_textw(tmp) > avail - ew) utf8_pop(tmp);
-                        size_t tn = strlen(tmp);
-                        if (tn + 3 < sizeof(tmp) - 1) {
-                            memcpy(tmp + tn, ELLIPSIS, 3);
-                            tmp[tn + 3] = 0;
-                        }
-                        bar_text(&barcol.title, tx, baseline, tmp);
-                    }
-                }
-            }
+        char t[256];
+        int tx = mode_end + S(BAR_WS_TASK_GAP);
+        int avail = (barw - right_w - trayw - pad_r) - tx - S(8);
+        if (avail > 0 && fit_title(sel->win, t, sizeof(t), avail)) {
+            XSetForeground(dpy, bargc, bpx(c_title));
+            bar_text(&barcol.title, tx, baseline, t);
         }
     }
 
@@ -996,7 +956,7 @@ void bar_style(void) {
     for (int i = 0; i < bar_nfb; i++)
         if (barfont_fbs[i]) XftFontClose(dpy, barfont_fbs[i]);
     bar_nfb = 0;
-    text_fb_done = 0; /* lazy text fallbacks reopen on next glyph miss */
+    memset(&bar_misses, 0, sizeof(bar_misses)); /* text fallbacks reopen on the next glyph miss */
     if (barcol_ok) {
         XftColorFree(dpy, vis, cmap, &barcol.bg);
         XftColorFree(dpy, vis, cmap, &barcol.ws_act);
@@ -1031,10 +991,7 @@ void bar_style(void) {
         barfont = XftFontOpenName(dpy, screen, fallbacks[i]);
     /* Eager fallback chain: Nerd Fonts only (main size x ICON_FONT_SCALE,
      * so icons sit level with text) so icons resolve on the very first draw. Text fallbacks
-     * (Noto/DejaVu/Sans for VN/symbols) open lazily via ensure_text_fbs()
-     * on the first glyph miss — see bar_glyph_font(). NOTE: a custom
-     * ico_* glyph living only in a text font falls back to ASCII until the
-     * lazy load triggers; the 1s tick redraw then picks the real icon. */
+     * open on the first glyph miss, see bar_glyph_font(). */
     {
         double base_sz = 10.0;
         if (font_name) {
@@ -1051,7 +1008,7 @@ void bar_style(void) {
         snprintf(nerd1, sizeof(nerd1), "JetBrainsMono Nerd Font Mono:size=%.1f", isz);
         snprintf(nerd2, sizeof(nerd2), "Symbols Nerd Font Mono:size=%.1f", isz);
         const char *fb_cands[] = { nerd0, nerd1, nerd2, NULL };
-        for (int i = 0; fb_cands[i] && bar_nfb < 6; i++) {
+        for (int i = 0; fb_cands[i] && bar_nfb < FONT_FALLBACKS; i++) {
             XftFont *f = XftFontOpenName(dpy, screen, fb_cands[i]);
             if (f) barfont_fbs[bar_nfb++] = f;
         }

@@ -421,7 +421,7 @@ void manage_dock(Window w) {
     XSelectInput(dpy, w, PropertyChangeMask | StructureNotifyMask);
     XSetWindowBorderWidth(dpy, w, 0);
     XMapWindow(dpy, w);
-    XRaiseWindow(dpy, w);
+    raise_win(w);
 
     update_struts();
     arrange();
