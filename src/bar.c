@@ -341,29 +341,13 @@ static int bar_runs(const char *s, XftColor *c, int x, int y) {
 /* bytes to copy (<= cap-1) ending on a UTF-8 char boundary */
 static size_t utf8_fit_len(const unsigned char *s, size_t n, size_t cap) {
     size_t m = n > cap - 1 ? cap - 1 : n;
-    if (m > 0 && cap > 1) {
-        size_t j = m;
-        while (j > 0 && (s[j - 1] & 0xC0) == 0x80) j--;
-        if (j < m) {
-            unsigned char lead = s[j];
-            size_t want;
-            if (j == 0 && (lead & 0xC0) == 0x80) want = m + 1; /* broken head: drop */
-            else if (lead < 0x80) want = 1;
-            else if ((lead >> 5) == 0x6) want = 2;
-            else if ((lead >> 4) == 0xE) want = 3;
-            else want = 4;
-            if (m - j < want) m = j;
-        }
-    }
+    size_t j = m;
+    while (j > 0 && (s[j - 1] & 0xC0) == 0x80) j--;
+    if (j == 0) return 0; /* empty, or no lead byte at all */
+    unsigned char lead = s[--j];
+    size_t want = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : 4;
+    if (m - j < want) m = j; /* the last char is not complete: drop it */
     return m;
-}
-/* drop the last UTF-8 char from a NUL-terminated string */
-static void utf8_pop(char *s) {
-    size_t n = strlen(s);
-    if (!n) return;
-    size_t j = n - 1;
-    while (j > 0 && (s[j] & 0xC0) == 0x80) j--;
-    s[j] = 0;
 }
 /* module separator: BAR_GAP spaces around BAR_SEP_STR (default "·"),
  * built fresh per draw so measure and draw always use the identical
@@ -403,12 +387,14 @@ static const char *pick_icon(const char *icon_utf8, const char *ascii) {
     if (!priv && XftCharExists(dpy, bar_glyph_font(u), u)) return icon_utf8;
     return ascii;
 }
-/* UTF-8 title: _NET_WM_NAME first, XFetchName fallback; never cuts a char */
-static int get_title(Window w, char *buf, size_t cap) {
+/* UTF-8 title: _NET_WM_NAME first, XFetchName fallback; never cuts a char.
+ * cut = the title is longer than buf. */
+static int get_title(Window w, char *buf, size_t cap, int *cut) {
     static Atom a_name = None, a_utf8 = None;
     Atom rt; int rf; unsigned long n, extra;
     unsigned char *data = NULL;
     size_t len = 0;
+    *cut = 0;
     if (cap == 0) return 0;
     buf[0] = 0;
     if (a_name == None) {
@@ -420,6 +406,7 @@ static int get_title(Window w, char *buf, size_t cap) {
             &rt, &rf, &n, &extra, &data) == Success && data) {
         if (rf == 8 && n > 0) {
             len = utf8_fit_len(data, n, cap);
+            *cut = len < n || extra > 0;
             memcpy(buf, data, len);
             buf[len] = 0;
         }
@@ -429,12 +416,29 @@ static int get_title(Window w, char *buf, size_t cap) {
         char *nm = NULL;
         if (XFetchName(dpy, w, &nm) && nm && *nm) {
             len = utf8_fit_len((unsigned char *)nm, strlen(nm), cap);
+            *cut = len < strlen(nm);
             memcpy(buf, nm, len);
             buf[len] = 0;
         }
         if (nm) XFree(nm);
     }
     return (int)len;
+}
+/* title of w, shortened to maxw pixels; ends in ELLIPSIS when text is lost */
+static int fit_title(Window w, char *buf, size_t cap, int maxw) {
+    int cut;
+    if (get_title(w, buf, cap - (sizeof(ELLIPSIS) - 1), &cut) <= 0) return 0;
+    int w_px = bar_textw(buf), ew = bar_textw(ELLIPSIS);
+    if (!cut && w_px <= maxw) return 1;
+    if (maxw <= ew) return 0;
+    size_t n = strlen(buf);
+    while (n > 0 && w_px > maxw - ew) { /* drop the last char */
+        do n--; while (n > 0 && (buf[n] & 0xC0) == 0x80);
+        w_px -= bar_textw(buf + n);
+        buf[n] = 0;
+    }
+    strcpy(buf + n, ELLIPSIS);
+    return 1;
 }
 void drawbar(void) {
     if (!bar_on || !bar) return;
@@ -818,29 +822,13 @@ void drawbar(void) {
                                 (unsigned)(bw - S(6) * 2), (unsigned)uh);
                     } /* none = no deco */
                 }
-                char t[128];
-                if (get_title(c->win, t, sizeof(t) - 16) > 0) {
-                    int maxw = bw - tpad * 2;
+                char t[256];
+                if (fit_title(c->win, t, sizeof(t), bw - tpad * 2)) {
                     XftColor *tc = is_sel ? task_acttx
                                  : c->urgent ? &barcol.urgent : task_text;
                     XSetForeground(dpy, bargc, bpx(is_sel ? c_ws_act
                                  : c->urgent ? (h_urgent ? C_URGENT : 0xeb6f92) : c_title));
-                    if (bar_textw(t) <= maxw) {
-                        bar_text(tc, bx + tpad, baseline, t);
-                    } else {
-                        int ew = bar_textw(ELLIPSIS);
-                        if (maxw > ew) {
-                            char tmp[160];
-                            snprintf(tmp, sizeof(tmp), "%.150s", t);
-                            while (tmp[0] && bar_textw(tmp) > maxw - ew) utf8_pop(tmp);
-                            size_t tn = strlen(tmp);
-                            if (tn + 3 < sizeof(tmp) - 1) {
-                                memcpy(tmp + tn, ELLIPSIS, 3);
-                                tmp[tn + 3] = 0;
-                            }
-                            bar_text(tc, bx + tpad, baseline, tmp);
-                        }
-                    }
+                    bar_text(tc, bx + tpad, baseline, t);
                 }
                 if (task_nhit < MAXTASKHIT) {
                     task_hit_x0[task_nhit] = bx;
@@ -851,29 +839,12 @@ void drawbar(void) {
             }
         }
     } else if (sel && BAR_SHOW_TITLE) {
-        char t[128];
-        if (get_title(sel->win, t, sizeof(t) - 16) > 0) {
-            int tx = mode_end + S(BAR_WS_TASK_GAP);
-            int avail = (barw - right_w - trayw - pad_r) - tx - S(8);
-            if (avail > 0) {
-                XSetForeground(dpy, bargc, bpx(c_title));
-                if (bar_textw(t) <= avail) {
-                    bar_text(&barcol.title, tx, baseline, t);
-                } else {
-                    int ew = bar_textw(ELLIPSIS);
-                    if (avail > ew) {
-                        char tmp[160];
-                        snprintf(tmp, sizeof(tmp), "%.150s", t);
-                        while (tmp[0] && bar_textw(tmp) > avail - ew) utf8_pop(tmp);
-                        size_t tn = strlen(tmp);
-                        if (tn + 3 < sizeof(tmp) - 1) {
-                            memcpy(tmp + tn, ELLIPSIS, 3);
-                            tmp[tn + 3] = 0;
-                        }
-                        bar_text(&barcol.title, tx, baseline, tmp);
-                    }
-                }
-            }
+        char t[256];
+        int tx = mode_end + S(BAR_WS_TASK_GAP);
+        int avail = (barw - right_w - trayw - pad_r) - tx - S(8);
+        if (avail > 0 && fit_title(sel->win, t, sizeof(t), avail)) {
+            XSetForeground(dpy, bargc, bpx(c_title));
+            bar_text(&barcol.title, tx, baseline, t);
         }
     }
 
