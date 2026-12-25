@@ -355,7 +355,7 @@ static size_t utf8_fit_len(const unsigned char *s, size_t n, size_t cap) {
  * string (alignment stays exact). BAR_GAP = 3 reproduces airy spacing. */
 static void build_msep(char *out, size_t n) {
     int g = BAR_GAP;
-    const char *sep = (BAR_SEP_STR && *BAR_SEP_STR) ? BAR_SEP_STR : SEP_DOT;
+    const char *sep = BAR_SEP_STR ? BAR_SEP_STR : SEP_DOT; /* empty = spaces only */
     size_t slen = strlen(sep);
     size_t k = 0;
     if (g < 0) g = 0;
