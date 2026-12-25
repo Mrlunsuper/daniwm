@@ -407,7 +407,7 @@ static int get_title(Window w, char *buf, size_t cap, int *cut) {
             &rt, &rf, &n, &extra, &data) == Success && data) {
         if (rf == 8 && n > 0) {
             len = utf8_fit_len(data, n, cap);
-            *cut = len < n || extra > 0;
+            *cut = n > cap - 1 || extra > 0;
             memcpy(buf, data, len);
             buf[len] = 0;
         }
@@ -417,7 +417,7 @@ static int get_title(Window w, char *buf, size_t cap, int *cut) {
         char *nm = NULL;
         if (XFetchName(dpy, w, &nm) && nm && *nm) {
             len = utf8_fit_len((unsigned char *)nm, strlen(nm), cap);
-            *cut = len < strlen(nm);
+            *cut = strlen(nm) > cap - 1;
             memcpy(buf, nm, len);
             buf[len] = 0;
         }
@@ -956,7 +956,7 @@ void bar_style(void) {
     for (int i = 0; i < bar_nfb; i++)
         if (barfont_fbs[i]) XftFontClose(dpy, barfont_fbs[i]);
     bar_nfb = 0;
-    bar_misses.n = 0; /* text fallbacks reopen on the next glyph miss */
+    memset(&bar_misses, 0, sizeof(bar_misses)); /* text fallbacks reopen on the next glyph miss */
     if (barcol_ok) {
         XftColorFree(dpy, vis, cmap, &barcol.bg);
         XftColorFree(dpy, vis, cmap, &barcol.ws_act);

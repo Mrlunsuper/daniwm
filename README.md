@@ -448,7 +448,7 @@ number fallback; bar cells auto-grow, reload applies live, published via
 bar; hidden if the font lacks it; EWMH names stay plain for pagers),
 `font` (fontconfig pattern, e.g. `monospace:size=11`, `JetBrainsMono Nerd Font Mono:size=10`;
 default `monospace:size=10`, fallbacks built in: Nerd Fonts for icons, then
-`Noto Sans`/`DejaVu Sans`/`Sans`; without a Nerd Font the sysmon falls back to `C/M/B/V` letters),
+the best installed font that has the character; without a Nerd Font the sysmon falls back to `C/M/B/V` letters),
 `bar_ws_style` (`pill` default | `underline` | `block` = old full-height fill),
 `bar_gap` (0–8, default 3 — spaces around the separator between right-side modules),
 `bar_sep_str` (default `·` — right-module separator, empty = spaces only),
