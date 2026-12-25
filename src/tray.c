@@ -147,6 +147,7 @@ static void tray_release(void) {
             XReparentWindow(dpy, t->win, root, 0, 0);
         }
         XRemoveFromSaveSet(dpy, t->win);
+        XSelectInput(dpy, t->win, NoEventMask); /* the new owner sets its size */
         free(t);
     }
     if (traywin) XDestroyWindow(dpy, traywin);
@@ -276,6 +277,7 @@ void tray_remove(Window w) {
 void tray_handle_reparent(Window w, Window parent) {
     if (parent == bar || !tray_has(w)) return;
     XRemoveFromSaveSet(dpy, w);
+    XSelectInput(dpy, w, NoEventMask);
     tray_remove(w);
 }
 
