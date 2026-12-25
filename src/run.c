@@ -751,6 +751,11 @@ static void scan_desktop(const char *path) {
     }
     free(name); free(exec); free(icon);
 }
+/* A FIFO or device would block or never end. */
+static int is_regular(const char *path) {
+    struct stat st;
+    return !stat(path, &st) && S_ISREG(st.st_mode);
+}
 static void scan_dir(const char *dir, const char *prefix, unsigned depth) {
     if (depth > 32) return;
     DIR *dp = opendir(dir);
@@ -768,8 +773,8 @@ static void scan_dir(const char *dir, const char *prefix, unsigned depth) {
             if (len + 1 < sizeof(id)) { id[len] = '-'; id[len + 1] = 0; scan_dir(path, id, depth + 1); }
         } else {
             size_t len = strlen(id);
-            if (len > 8 && !strcmp(id + len - 8, ".desktop") &&
-                !stat(path, &st) && S_ISREG(st.st_mode) && reserve_desktop_id(id))
+            /* reserve first: a link to /dev/null hides the system entry */
+            if (len > 8 && !strcmp(id + len - 8, ".desktop") && reserve_desktop_id(id) && is_regular(path))
                 scan_desktop(path);
         }
     }
@@ -1721,11 +1726,6 @@ static void load_gtk_icon_theme(void) {
         }
     }
     fclose(f);
-}
-/* A FIFO or device would block or never end. */
-static int is_regular(const char *path) {
-    struct stat st;
-    return !stat(path, &st) && S_ISREG(st.st_mode);
 }
 static int file_is_png(const char *path) {
     unsigned char sig[4];
