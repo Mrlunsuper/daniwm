@@ -60,6 +60,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wordexp.h>
+#include "font-fallback.h"
 
 /* Rosé Pine Main (same as the daniwm defaults in config) */
 #define DEF_BG  0x191724
@@ -108,9 +109,8 @@ static Window win;
 static GC gc;
 static XftDraw *xd;
 static XftFont *f_main, *f_big;
-static XftFont *fbs[6];
+static XftFont *fbs[FONT_FALLBACKS];
 static int nfb;
-static int text_fb_done;
 static XftColor c_bg, c_fg, c_acc, c_dim;
 static XftColor c_band, c_div, c_sel, c_selout;
 /* macOS system colors, same family as the bar icons: icon tiles + power tints */
@@ -1363,28 +1363,11 @@ static FcChar32 u8dec(const unsigned char *s, size_t left, int *cl) {
     }
     *cl = 1; return 0xFFFD;
 }
-static void ensure_text_fbs(void) {
-    static const char *cands[] = { "Noto Sans", "DejaVu Sans", "Sans", NULL };
-    text_fb_done = 1;
-    for (int i = 0; cands[i] && nfb < 6; i++) {
-        XftFont *f = XftFontOpenName(dpy, screen, cands[i]);
-        if (f) fbs[nfb++] = f;
-    }
-}
+static FontMisses misses;
 static XftFont *glyph_font(FcChar32 u) {
-    int cl0;
-    (void)cl0;
     if (u < 0x80 && f_main) return f_main;
     if (f_main && XftCharExists(dpy, f_main, u)) return f_main;
-    for (int i = 0; i < nfb; i++)
-        if (fbs[i] && XftCharExists(dpy, fbs[i], u)) return fbs[i];
-    if (!text_fb_done) {
-        int before = nfb;
-        ensure_text_fbs();
-        for (int i = before; i < nfb; i++)
-            if (fbs[i] && XftCharExists(dpy, fbs[i], u)) return fbs[i];
-    }
-    return f_main;
+    return f_main ? font_fallback(dpy, screen, f_main, u, fbs, &nfb, &misses) : NULL;
 }
 /* icon or ASCII fallback: the first codepoint must exist, otherwise tofu */
 static const char *pick_icon(const char *icon_utf8, const char *ascii) {
@@ -2649,7 +2632,7 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    /* fonts: main + Nerd fallbacks (like bar.c), text fallbacks are lazy */
+    /* fonts: main + Nerd fallbacks (like bar.c), text fallbacks open on a glyph miss */
     f_main = XftFontOpenName(dpy, screen, font_pat);
     if (!f_main) f_main = XftFontOpenName(dpy, screen, "monospace:size=11");
     if (!f_main) f_main = XftFontOpenName(dpy, screen, "fixed");
@@ -2676,7 +2659,7 @@ int main(int argc, char **argv) {
             snprintf(n2, sizeof(n2), "Symbols Nerd Font Mono:size=%.1f", sz);
             {
                 const char *cands[] = { n1, n2, NULL };
-                for (int i = 0; cands[i] && nfb < 6; i++) {
+                for (int i = 0; cands[i] && nfb < FONT_FALLBACKS; i++) {
                     XftFont *f = XftFontOpenName(dpy, screen, cands[i]);
                     if (f) fbs[nfb++] = f;
                 }

@@ -55,7 +55,7 @@ extern int barw;
 extern Pixmap barpm;
 extern GC bargc;
 extern XftFont *barfont;
-extern XftFont *barfont_fbs[6];
+extern XftFont *barfont_fbs[]; /* FONT_FALLBACKS */
 extern int bar_nfb;
 extern XftDraw *barxd;
 extern BarColors barcol;

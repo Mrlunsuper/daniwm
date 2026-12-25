@@ -1,5 +1,6 @@
 #include "state.h"
 #include "animation-settings.h"
+#include "font-fallback.h"
 
 Rule *rules = NULL;
 unsigned nrules = 0, caprules = 0;
@@ -96,7 +97,7 @@ Time last_evtime = 0;
 Pixmap barpm = None;
 GC bargc;
 XftFont *barfont = NULL;
-XftFont *barfont_fbs[6];
+XftFont *barfont_fbs[FONT_FALLBACKS];
 int bar_nfb = 0;
 XftDraw *barxd = NULL;
 BarColors barcol;

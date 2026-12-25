@@ -13,6 +13,7 @@
 
 #include "client.h"
 #include "ewmh.h"
+#include "font-fallback.h"
 #include "state.h"
 #include "sysmon.h"
 #include "tray.h"
@@ -281,33 +282,14 @@ static void ws_slide_rect(int tx, int tw, int *x, int *w) {
     }
     *x = slide_x; *w = slide_w;
 }
-/* Text fallbacks (Noto/DejaVu/Sans) open lazily on first missing glyph so
- * startup only pays for the main font + 2 Nerd icon fonts. One-shot per
- * bar_style(): after the attempt, misses just use barfont (tofu) instead
- * of re-probing fontconfig on every draw. */
-static int text_fb_done = 0;
-static void ensure_text_fbs(void) {
-    static const char *text_cands[] = { "Noto Sans", "DejaVu Sans", "Sans", NULL };
-    text_fb_done = 1;
-    for (int i = 0; text_cands[i] && bar_nfb < 6; i++) {
-        XftFont *f = XftFontOpenName(dpy, screen, text_cands[i]);
-        if (f) barfont_fbs[bar_nfb++] = f;
-    }
-}
-/* font holding ucs4 u: main first, then first fallback that has it */
+/* Font holding ucs4 u: main first, then the open fallbacks, then the best
+ * installed font (CJK, emoji, symbols). Startup opens no text fallback. */
+static FontMisses bar_misses;
 static XftFont *bar_glyph_font(FcChar32 u) {
     /* fast path: ASCII almost always in the primary font */
     if (u < 0x80 && barfont) return barfont;
     if (barfont && XftCharExists(dpy, barfont, u)) return barfont;
-    for (int i = 0; i < bar_nfb; i++)
-        if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return barfont_fbs[i];
-    if (!text_fb_done) {
-        int before = bar_nfb;
-        ensure_text_fbs();
-        for (int i = before; i < bar_nfb; i++)
-            if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return barfont_fbs[i];
-    }
-    return barfont;
+    return barfont ? font_fallback(dpy, screen, barfont, u, barfont_fbs, &bar_nfb, &bar_misses) : NULL;
 }
 static int utf8_decode(const unsigned char *s, size_t left, FcChar32 *out) {
     unsigned char b0 = s[0];
@@ -416,6 +398,9 @@ static const char *pick_icon(const char *icon_utf8, const char *ascii) {
     if (XftCharExists(dpy, barfont, u)) return icon_utf8;
     for (int i = 0; i < bar_nfb; i++)
         if (barfont_fbs[i] && XftCharExists(dpy, barfont_fbs[i], u)) return icon_utf8;
+    /* A private-use glyph only makes sense in the Nerd Fonts tried above. */
+    int priv = (u >= 0xE000 && u <= 0xF8FF) || u >= 0xF0000;
+    if (!priv && XftCharExists(dpy, bar_glyph_font(u), u)) return icon_utf8;
     return ascii;
 }
 /* UTF-8 title: _NET_WM_NAME first, XFetchName fallback; never cuts a char */
@@ -996,7 +981,7 @@ void bar_style(void) {
     for (int i = 0; i < bar_nfb; i++)
         if (barfont_fbs[i]) XftFontClose(dpy, barfont_fbs[i]);
     bar_nfb = 0;
-    text_fb_done = 0; /* lazy text fallbacks reopen on next glyph miss */
+    bar_misses.n = 0; /* text fallbacks reopen on the next glyph miss */
     if (barcol_ok) {
         XftColorFree(dpy, vis, cmap, &barcol.bg);
         XftColorFree(dpy, vis, cmap, &barcol.ws_act);
@@ -1031,10 +1016,7 @@ void bar_style(void) {
         barfont = XftFontOpenName(dpy, screen, fallbacks[i]);
     /* Eager fallback chain: Nerd Fonts only (main size x ICON_FONT_SCALE,
      * so icons sit level with text) so icons resolve on the very first draw. Text fallbacks
-     * (Noto/DejaVu/Sans for VN/symbols) open lazily via ensure_text_fbs()
-     * on the first glyph miss — see bar_glyph_font(). NOTE: a custom
-     * ico_* glyph living only in a text font falls back to ASCII until the
-     * lazy load triggers; the 1s tick redraw then picks the real icon. */
+     * open on the first glyph miss, see bar_glyph_font(). */
     {
         double base_sz = 10.0;
         if (font_name) {
@@ -1051,7 +1033,7 @@ void bar_style(void) {
         snprintf(nerd1, sizeof(nerd1), "JetBrainsMono Nerd Font Mono:size=%.1f", isz);
         snprintf(nerd2, sizeof(nerd2), "Symbols Nerd Font Mono:size=%.1f", isz);
         const char *fb_cands[] = { nerd0, nerd1, nerd2, NULL };
-        for (int i = 0; fb_cands[i] && bar_nfb < 6; i++) {
+        for (int i = 0; fb_cands[i] && bar_nfb < FONT_FALLBACKS; i++) {
             XftFont *f = XftFontOpenName(dpy, screen, fb_cands[i]);
             if (f) barfont_fbs[bar_nfb++] = f;
         }
