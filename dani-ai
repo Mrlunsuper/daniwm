@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -128,6 +129,18 @@ def clean(text):
     return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
 
 
+def cut(text, limit):
+    """Shorten text for display, and say how much is hidden."""
+    return text if len(text) <= limit else "%s... [%d more characters]" % (text[:limit], len(text) - limit)
+
+
+def char_width(ch):
+    """Terminal columns that a character takes."""
+    if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
 def out(text="", end="\n"):
     sys.stdout.write(text + end)
     sys.stdout.flush()
@@ -173,7 +186,7 @@ class Spinner:
 
 
 class Markdown:
-    """Streams Markdown to the terminal with light styling, char by char."""
+    """Streams Markdown to the terminal with light styling. Lines wrap between words."""
 
     def __init__(self):
         self.code = False      # inside a ``` block
@@ -183,7 +196,11 @@ class Markdown:
         self.tick = False      # inside `inline code`
         self.bold = False
         self.star = False      # one '*' held to see if '**' follows
-        self.empty = True      # nothing written on the current line
+        self.col = 0           # terminal column after the written text
+        self.indent = 0        # spaces before a wrapped line
+        self.gap = ""          # spaces held before the word
+        self.word = ""         # word held until it is complete
+        self.word_width = 0
         self.last = "\n"        # last character received
 
     def feed(self, text):
@@ -219,10 +236,34 @@ class Markdown:
         codes = [c for c in (self.base, "1" if self.bold else "", "33" if self.tick else "") if c]
         return "\033[0;%sm" % ";".join(codes) if codes else "\033[0m"
 
-    def _write(self, text):
-        if text:
-            sys.stdout.write(text)
-            self.empty = False
+    def _put(self, ch):
+        """Write one character of text; hold it until its word is complete."""
+        if ch in " \t":
+            if self.word_width:
+                self._flush()
+            self.gap += " " if ch == " " else "    "
+            return
+        width = char_width(ch)
+        if width == 2 and self.word_width:
+            self._flush()       # a line can break before and after a wide character
+        self.word += ch
+        self.word_width += width
+        if width == 2:
+            self._flush()
+
+    def _flush(self):
+        cols = shutil.get_terminal_size().columns
+        indent = self.indent if self.indent < cols // 2 else 0
+        if self.word_width and (self.col > indent or self.gap) \
+                and self.col + len(self.gap) + self.word_width > cols:
+            sys.stdout.write("\n" + " " * indent)
+            self.col, self.gap = indent, ""
+        sys.stdout.write(self.gap + self.word)
+        self.col += len(self.gap) + self.word_width
+        if self.col > cols:     # the terminal wrapped a very long word
+            self.col = self.col % cols or cols
+        self.gap = self.word = ""
+        self.word_width = 0
 
     def _start_line(self, kind, head):
         self.kind = kind
@@ -230,24 +271,25 @@ class Markdown:
         indent = head[:len(head) - len(s)]
         if kind == "fence":
             if self.code:
-                self._write(paint("2", "───"))
+                sys.stdout.write(paint("2", "───"))
             else:
-                self._write(paint("2", "─── " + s[3:].strip()))
+                sys.stdout.write(paint("2", "─── " + s[3:].strip()))
             self.code = not self.code
             return
         if kind == "code":
             self.base = "36"
-            sys.stdout.write(self._sgr())
-            self._write(head)
+            sys.stdout.write(self._sgr() + head)
             return
         if kind == "head":
             self.base = "1;35"
             sys.stdout.write(self._sgr())
             rest = s.lstrip("#").lstrip(" ")
         elif kind == "bullet":
-            self._write(indent + "• ")
+            sys.stdout.write(indent + "• ")
+            self.col = self.indent = len(indent) + 2
             rest = s[2:]
         else:
+            self.indent = len(indent)
             rest = head
         for ch in rest:
             self._inline(ch)
@@ -255,19 +297,19 @@ class Markdown:
     def _inline(self, ch):
         if self.star and ch != "*":
             self.star = False
-            self._write("*")
+            self._put("*")
         if ch == "`":
             self.tick = not self.tick
-            sys.stdout.write(self._sgr())
+            self.word += self._sgr()
         elif ch == "*" and not self.tick:
             if self.star:
                 self.star = False
                 self.bold = not self.bold
-                sys.stdout.write(self._sgr())
+                self.word += self._sgr()
             else:
                 self.star = True
         else:
-            self._write(ch)
+            self._put(ch)
 
     def _char(self, ch):
         if ch == "\n":
@@ -284,7 +326,7 @@ class Markdown:
         if self.kind == "fence":
             return  # rest of a fence line was already handled
         if self.kind == "code":
-            self._write(ch)
+            sys.stdout.write(ch)    # code keeps its lines, so that it can be copied
         else:
             self._inline(ch)
 
@@ -293,12 +335,15 @@ class Markdown:
             head, self.head = self.head, ""
             self._start_line(self._classify(head, True), head)
         if self.star:
-            self._write("*")
+            self._put("*")
+        if not self.word_width:
+            self.gap = ""       # spaces at the end could wrap to an empty line
+        self._flush()
         if self.base or self.bold or self.tick:
             sys.stdout.write("\033[0m")
         self.kind, self.base = None, ""
         self.tick = self.bold = self.star = False
-        self.empty = True
+        self.col = self.indent = 0
 
     def end(self):
         """Finish the answer: flush held text and end with a newline."""
@@ -376,7 +421,7 @@ def show_diff(old, new):
     if old is None:
         lines = ["+" + line for line in new.splitlines()]
     for line in lines[:60]:
-        line = clean(line)[:200]
+        line = cut(clean(line), 1000)
         color = "32" if line.startswith("+") else "31" if line.startswith("-") else \
             "36" if line.startswith("@@") else "2"
         out("    " + paint(color, line))
@@ -885,15 +930,18 @@ def show_path(value):
 
 
 def describe(name, a):
-    for k in ("command", "pattern", "path"):
-        if k in a and isinstance(a[k], str):
+    """What the user sees before they allow a call: never hide a part of a command."""
+    if name == "bash" and isinstance(a.get("command"), str):
+        return clean(a["command"].strip()).replace("\n", "\n    ")
+    for k in ("pattern", "path"):
+        if name in BUILTIN_NAMES and isinstance(a.get(k), str):
             v = a[k].strip().splitlines()[0] if a[k].strip() else ""
             if k == "path":
                 v = show_path(v)
             elif a.get("path") and isinstance(a["path"], str):
                 v += "  in " + show_path(a["path"])
-            return clean(v)[:100]
-    return clean(json.dumps(a, ensure_ascii=False))[:100]
+            return clean(v)
+    return clean(json.dumps(a, ensure_ascii=False))
 
 
 class Agent:
@@ -1017,14 +1065,12 @@ class Agent:
         try:
             msg = self.api.chat(self.messages, self.tool_specs(), on_text)
         except KeyboardInterrupt:
-            spinner.stop()
-            md.end()
             if partial:
                 self.messages.append({"role": "assistant", "content": "".join(partial) + " [cancelled]"})
             raise
         finally:
             spinner.stop()
-        md.end()
+            md.end()
         self.messages.append(msg)
         return msg
 
@@ -1076,7 +1122,7 @@ class Agent:
                 result, note = {"read_file": t_read_file, "glob": t_glob, "grep": t_grep}[name](a)
         except Exception as e:  # any bad tool input must still give the model a result
             msg = str(e) if not isinstance(e, KeyError) else "missing argument %s" % e
-            out("  " + paint("31", "⎿ error: " + clean(msg)[:200]))
+            out("  " + paint("31", "⎿ error: " + cut(clean(msg), 1000)))
             return "error: " + msg, False
         out("  " + paint("2", "⎿ " + clean(note)))
         if len(result) > TOOL_OUTPUT_MAX:
