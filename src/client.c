@@ -95,6 +95,7 @@ static int is_popup(Window w) {
 }
 void popup_add(Window w) {
     if (w == bar || w == traywin || is_popup(w)) return;
+    if (ewmh_isdock(w)) return; /* a panel stays under fullscreen windows */
     if (npopups == cappopups) {
         unsigned nc = cappopups ? cappopups * 2 : 8;
         Window *np = realloc(popups, nc * sizeof(*np));

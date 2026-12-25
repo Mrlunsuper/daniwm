@@ -585,7 +585,10 @@ int main(int argc, char **argv) {
                 if (c->ws == curws && LAYOUT == L_TILE) XMapWindow(dpy, e->window);
                 arrange_later();
                 ewmh_active();
-            } else manage(e->window);
+            } else {
+                raise_win(e->window); /* X puts a new window on top: move it under the popups */
+                manage(e->window);
+            }
             hover_lock_arm();
             break;
         }
