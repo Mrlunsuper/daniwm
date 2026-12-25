@@ -2271,7 +2271,11 @@ static void draw(void) {
         char res[64];
         int cy = input_h + opt_pad_t + ((HH - input_h - footer_h - opt_pad_t - opt_pad_b) / 2);
         int ty = cy + (f_big ? (f_big->ascent - f_big->descent) / 2 : 5);
-        if (qlen) runs_draw(NULL, &c_dim, 20, input_h + 22, query);
+        if (qlen) {
+            char echo[160];
+            ellipsize(query, WW - 40, echo, sizeof(echo));
+            runs_draw(NULL, &c_dim, 20, input_h + 22, echo);
+        }
         if (calc_eval(query, &v)) {
             calc_str(v, res, sizeof(res));
             runs_draw(f_big, &c_acc, 20, ty, res);
