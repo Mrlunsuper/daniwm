@@ -60,6 +60,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wordexp.h>
+#include <X11/extensions/Xinerama.h>
 #include "font-fallback.h"
 
 /* Rosé Pine Main (same as the daniwm defaults in config) */
@@ -2524,6 +2525,24 @@ static void usage(const char *a0) {
            "  --list        dump Name<TAB>Exec, no X\n", a0);
 }
 
+/* Area of the monitor under the pointer; the whole screen without Xinerama. */
+static void pointer_monitor(int *x, int *y, int *w, int *h) {
+    int n = 0, px, py, wx, wy;
+    unsigned mask;
+    Window r, c;
+    *x = *y = 0;
+    *w = DisplayWidth(dpy, screen); *h = DisplayHeight(dpy, screen);
+    if (!XQueryPointer(dpy, RootWindow(dpy, screen), &r, &c, &px, &py, &wx, &wy, &mask)) return;
+    XineramaScreenInfo *m = XineramaIsActive(dpy) ? XineramaQueryScreens(dpy, &n) : NULL;
+    for (int i = 0; i < n; i++)
+        if (px >= m[i].x_org && px < m[i].x_org + m[i].width &&
+            py >= m[i].y_org && py < m[i].y_org + m[i].height) {
+            *x = m[i].x_org; *y = m[i].y_org;
+            *w = m[i].width; *h = m[i].height;
+            break;
+        }
+    if (m) XFree(m);
+}
 int main(int argc, char **argv) {
     int do_list = 0;
     setlocale(LC_ALL, "");
@@ -2584,7 +2603,8 @@ int main(int argc, char **argv) {
     screen = DefaultScreen(dpy);
     load_wm_palette();
     {
-        int sw = DisplayWidth(dpy, screen), sh = DisplayHeight(dpy, screen);
+        int mx, my, sw, sh;
+        pointer_monitor(&mx, &my, &sw, &sh);
         if (mode == MODE_DRUN || mode == MODE_CALC || mode == MODE_TRANSLATE) {
             /* fit short screens: shrink the visible rows, minimum 3 */
             int maxrows = (sh - 80 - input_h - footer_h - opt_pad_t - opt_pad_b) / row_h;
@@ -2610,7 +2630,7 @@ int main(int argc, char **argv) {
         {
             XSetWindowAttributes wa = { .override_redirect = True, .background_pixel = T_BG };
             win = XCreateWindow(dpy, RootWindow(dpy, screen),
-                (sw - WW) / 2, (sh - HH) / 3, (unsigned)WW, (unsigned)HH, 0,
+                mx + (sw - WW) / 2, my + (sh - HH) / 3, (unsigned)WW, (unsigned)HH, 0,
                 CopyFromParent, InputOutput, CopyFromParent,
                 CWOverrideRedirect | CWBackPixel, &wa);
         }
