@@ -319,7 +319,8 @@ static int run_timers(void) {
     }
     if (now >= tick_due_ms) {
         tick_due_ms = now + TICK_MS;
-        sys_vol_update(); tray_poll(); rename_tick();
+        if (!vol_pend) sys_vol_update(); /* the real level lags behind the wheel */
+        tray_poll(); rename_tick();
         drawbar();
         ran = 1;
     }
