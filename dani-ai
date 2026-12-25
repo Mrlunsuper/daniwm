@@ -399,7 +399,7 @@ OPENER = urllib.request.build_opener(NoRedirect)
 def error_text(err):
     try:
         body = err.read(65536).decode("utf-8", "replace")
-    except OSError:
+    except (OSError, http.client.HTTPException):
         body = ""
     message = body.strip()
     try:
@@ -442,15 +442,15 @@ class API:
                 raise AIError(msg)
             except urllib.error.URLError as e:
                 raise AIError("cannot reach %s: %s" % (self.base, e.reason))
-            except (TimeoutError, OSError) as e:
-                raise AIError("request failed: %s" % e)
+            except (OSError, http.client.HTTPException) as e:
+                raise AIError("request failed: %s" % (str(e).strip() or type(e).__name__))
 
     def models(self):
         with self.open("GET", "/models") as r:
             try:
                 data = json.loads(r.read().decode("utf-8")).get("data") or []
                 return sorted(str(m["id"]) for m in data if isinstance(m, dict) and "id" in m)
-            except (OSError, ValueError, AttributeError, TypeError) as e:
+            except (OSError, http.client.HTTPException, ValueError, AttributeError, TypeError) as e:
                 raise AIError("bad data from API: %s" % e)
 
     def chat(self, messages, tools, on_text):
@@ -515,7 +515,7 @@ class API:
         """Some providers ignore stream=true and send one JSON body."""
         try:
             msg = json.loads(r.read().decode("utf-8"))["choices"][0]["message"]
-        except (ValueError, KeyError, IndexError, TypeError) as e:
+        except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError) as e:
             raise AIError("bad data from API: %s" % e)
         text = msg.get("content") if isinstance(msg.get("content"), str) else ""
         if text:
@@ -918,7 +918,7 @@ class Agent:
         for title, f in (("User instructions", CONFIG_DIR / "system.md"),
                          ("Project instructions (AGENTS.md)", Path(cwd) / "AGENTS.md")):
             try:
-                text = f.read_text(encoding="utf-8").strip()[:32000]
+                text = f.read_text(encoding="utf-8", errors="replace").strip()[:32000]
             except OSError:
                 continue
             if text:
@@ -1123,7 +1123,7 @@ def editor_prompt():
         path = f.name
     try:
         subprocess.call(["sh", "-c", editor + ' "$1"', "sh", path])
-        return Path(path).read_text(encoding="utf-8").strip()
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
     finally:
         os.unlink(path)
 
@@ -1312,6 +1312,8 @@ def load_config(args):
             cfg = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             raise AIError("cannot read %s: %s" % (f, e))
+        if not isinstance(cfg, dict):
+            raise AIError("%s must hold a JSON object" % f)
         if f.stat().st_mode & 0o077 and cfg.get("api_key"):
             warn("%s can be read by other users. Run: chmod 600 %s" % (f, f))
     key = os.environ.get("DANI_AI_API_KEY") or cfg.get("api_key") or ""
