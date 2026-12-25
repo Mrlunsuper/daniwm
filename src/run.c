@@ -1363,6 +1363,7 @@ static FcChar32 u8dec(const unsigned char *s, size_t left, int *cl) {
     }
     *cl = 1; return 0xFFFD;
 }
+static char run_err[160]; /* why the last launch failed, shown in the footer */
 static FontMisses misses;
 static XftFont *glyph_font(FcChar32 u) {
     if (u < 0x80 && f_main) return f_main;
@@ -2377,7 +2378,6 @@ static void draw(void) {
         int vis = (mode == MODE_DRUN) ? list_rows : opt_cols * opt_lines;
         XSetForeground(dpy, gc, c_div.pixel);
         XFillRectangle(dpy, win, gc, 0, HH - footer_h, (unsigned)WW, 1);
-        runs_draw(NULL, &c_dim, 16, fy, help_hint());
         if (mode == MODE_CALC || mode == MODE_TRANSLATE) {
             snprintf(cnt, sizeof(cnt), "%s", mode == MODE_CALC ? "math" : "dani-ai");
         } else {
@@ -2388,34 +2388,61 @@ static void draw(void) {
             }
         }
         runs_draw(NULL, &c_dim, WW - 16 - runs_w(NULL, cnt), fy, cnt);
+        if (run_err[0]) {
+            char msg[160];
+            ellipsize(run_err, WW - 32 - runs_w(NULL, cnt) - 32, msg, sizeof(msg));
+            runs_draw(NULL, &c_acc, 16, fy, msg);
+        } else runs_draw(NULL, &c_dim, 16, fy, help_hint());
     }
     XFlush(dpy);
 }
 
 /* ============ launch: wordexp + fork+exec, like menucmd ============ */
-static void launch(const char *cmd, const char *name) {
+/* 0 = started. On failure run_err tells the user why. */
+static int launch(const char *cmd, const char *name) {
     wordexp_t w = {0};
-    if (!cmd || !*cmd) return;
+    int fd[2], err = 0;
+    run_err[0] = 0;
+    if (!cmd || !*cmd) return -1;
     int rc = wordexp(cmd, &w, WRDE_NOCMD);
     if (rc) {
         if (rc == WRDE_NOSPACE) wordfree(&w);
         fprintf(stderr, "dani-run: invalid command (wordexp %d)\n", rc);
-        return;
+        snprintf(run_err, sizeof(run_err), "invalid command");
+        return -1;
     }
-    if (!w.we_wordc) { wordfree(&w); return; }
-    hist_save(name);
+    if (!w.we_wordc) { wordfree(&w); return -1; }
+    /* the pipe closes on a good exec; on a bad one it carries errno */
+    if (pipe(fd)) { fd[0] = fd[1] = -1; }
+    else { fcntl(fd[0], F_SETFD, FD_CLOEXEC); fcntl(fd[1], F_SETFD, FD_CLOEXEC); }
     {
         pid_t pid = fork();
-        if (pid == -1) { wordfree(&w); return; }
+        if (pid == -1) err = errno;
         if (pid == 0) {
             if (dpy) close(ConnectionNumber(dpy));
             setsid();
             execvp(w.we_wordv[0], (char *const *)w.we_wordv);
-            fprintf(stderr, "dani-run: exec %s failed: %s\n", w.we_wordv[0], strerror(errno));
+            err = errno;
+            fprintf(stderr, "dani-run: exec %s failed: %s\n", w.we_wordv[0], strerror(err));
+            ssize_t sent = write(fd[1], &err, sizeof(err));
+            (void)sent;
             _exit(1);
         }
+        if (fd[1] >= 0) close(fd[1]);
+        if (pid > 0 && fd[0] >= 0) {
+            ssize_t n;
+            while ((n = read(fd[0], &err, sizeof(err))) < 0 && errno == EINTR) {}
+            if (n != (ssize_t)sizeof(err)) err = 0;
+            else waitpid(pid, NULL, 0);
+        }
+        if (fd[0] >= 0) close(fd[0]);
     }
+    if (err)
+        snprintf(run_err, sizeof(run_err), "%.100s: %s", w.we_wordv[0],
+            err == ENOENT ? "command not found" : strerror(err));
+    else hist_save(name);
     wordfree(&w);
+    return err ? -1 : 0;
 }
 
 /* ============ moves ============ */
@@ -2440,7 +2467,7 @@ static void activate(void) {
     if (mode == MODE_CALC) {
         double v;
         char res[64];
-        if (!calc_eval(query, &v)) { XCloseDisplay(dpy); exit(1); }
+        if (!calc_eval(query, &v)) return; /* draw() already says so */
         calc_str(v, res, sizeof(res));
         printf("%s\n", res);
         fflush(stdout);
@@ -2462,10 +2489,10 @@ static void activate(void) {
         return;
     }
     if (nfilt > 0) {
-        launch(vec[filt[sel]].exec, vec[filt[sel]].name);
+        if (launch(vec[filt[sel]].exec, vec[filt[sel]].name)) { draw(); return; }
     } else if (mode == MODE_DRUN && qlen > 0) {
         /* drun with no match: run the query as a direct command (dmenu_run style) */
-        launch(query, query);
+        if (launch(query, query)) { draw(); return; }
     } else return;
     XCloseDisplay(dpy);
     exit(0);
@@ -2718,6 +2745,7 @@ int main(int argc, char **argv) {
             n = lookup_length(n, sizeof(buf), xic != NULL, st, &ks);
             if (n < 0) continue;
             buf[n] = 0;
+            run_err[0] = 0;
             if (ks == XK_Escape) { tr_stop(); return 0; }
             else if (ks == XK_Return || ks == XK_KP_Enter) activate();
             else if (ks == XK_BackSpace) {
