@@ -29,10 +29,11 @@
 #define ICO_VOL_MID "\U000F0580"
 #define ICO_VOL_HIGH ICO_VOL
 #define ICO_MUTE "\U000F0581"
-#define ICO_BAT_EMPTY "\U000F007A"
-#define ICO_BAT_LOW   "\U000F007B"
-#define ICO_BAT_MID   "\U000F007C"
-#define ICO_BAT_FULL  "\U000F0079"
+/* battery icons for 10%, 20% .. 90%, full */
+static const char *const ICO_BAT_LEVEL[10] = {
+    "\U000F007A", "\U000F007B", "\U000F007C", "\U000F007D", "\U000F007E",
+    "\U000F007F", "\U000F0080", "\U000F0081", "\U000F0082", ICO_BAT,
+};
 #define ICO_BAT_CHG   "\U000F0085"
 #define ICO_TILE "\U000F0640"
 #define ICO_MON  "\U000F0359"
@@ -675,10 +676,10 @@ void drawbar(void) {
             int custom = ico_bat && strcmp(ico_bat, ICO_BAT);
             if (custom) bi = pick_icon(ico_bat, "B");
             else if (charging) bi = pick_icon(ICO_BAT_CHG, "B");
-            else if (cached_bat < 10) bi = pick_icon(ICO_BAT_EMPTY, "B");
-            else if (cached_bat < 40) bi = pick_icon(ICO_BAT_LOW, "B");
-            else if (cached_bat < 80) bi = pick_icon(ICO_BAT_MID, "B");
-            else bi = pick_icon(ICO_BAT_FULL, "B");
+            else {
+                int lv = (cached_bat + 5) / 10; /* nearest step */
+                bi = pick_icon(ICO_BAT_LEVEL[lv < 1 ? 0 : lv > 10 ? 9 : lv - 1], "B");
+            }
             segs[nsegs].icon = bi;
             snprintf(segs[nsegs].val, sizeof(segs[nsegs].val), "%d%s",
                 cached_bat, cached_bat_chg);
