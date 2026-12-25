@@ -14,6 +14,7 @@ int  tray_handle_opcode(XClientMessageEvent *e); /* 1 = consumed */
 void tray_add(Window icon);
 void tray_remove(Window w);
 void tray_handle_map(Window w);
+void tray_handle_reparent(Window w, Window parent);
 void tray_handle_unmap(Window w);
 void tray_handle_property(Window w, Atom a);
 void tray_handle_resize(Window w);

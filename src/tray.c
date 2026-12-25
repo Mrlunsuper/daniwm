@@ -131,19 +131,35 @@ void tray_init(void) {
     acquire_selection();
 }
 
+/* Give all icons back to root, hidden, and close the tray window. Apps see
+ * the manager window go away, so they dock again when a new tray starts.
+ * This also drops the selection, with no SelectionClear event for us. */
+static void tray_release(void) {
+    while (trayicons) {
+        TrayIcon *t = trayicons;
+        trayicons = t->next;
+        /* a new tray may already hold the icon: leave it there */
+        Window r, parent = None, *kids = NULL;
+        unsigned nk = 0;
+        if (XQueryTree(dpy, t->win, &r, &parent, &kids, &nk) && kids) XFree(kids);
+        if (parent == bar) {
+            XUnmapWindow(dpy, t->win);
+            XReparentWindow(dpy, t->win, root, 0, 0);
+        }
+        XRemoveFromSaveSet(dpy, t->win);
+        free(t);
+    }
+    if (traywin) XDestroyWindow(dpy, traywin);
+    traywin = None;
+    tray_active = 0;
+}
+
 void tray_enable(int on) {
     if (on && !tray_active) {
         acquire_selection();
         drawbar();
     } else if (!on && tray_active) {
-        if (A_TRAY_SEL != None)
-            XSetSelectionOwner(dpy, A_TRAY_SEL, None, CurrentTime);
-        /* orphan icons back to root, hidden; they re-dock elsewhere or exit */
-        for (TrayIcon *t = trayicons; t; t = t->next) {
-            XReparentWindow(dpy, t->win, root, 0, 0);
-            XUnmapWindow(dpy, t->win);
-        }
-        tray_active = 0;
+        tray_release();
         drawbar();
     }
 }
@@ -235,6 +251,7 @@ void tray_add(Window icon) {
     int sz = tray_icon_size();
     /* ParentRelative background + other parent depth = BadMatch (ARGB bar) */
     if (bar_argb && a.depth != bar_depth) XSetWindowBackground(dpy, icon, BAR_BG);
+    XAddToSaveSet(dpy, icon); /* the icon survives a crash of the WM */
     XReparentWindow(dpy, icon, bar, 0, 0);
     XMoveResizeWindow(dpy, icon, 0, 0, (unsigned)sz, (unsigned)sz);
     send_embedded_notify(icon);
@@ -253,6 +270,13 @@ void tray_remove(Window w) {
     free(t);
     tray_layout_icons();
     drawbar();
+}
+
+/* The app or another tray moved the icon out of the bar. */
+void tray_handle_reparent(Window w, Window parent) {
+    if (parent == bar || !tray_has(w)) return;
+    XRemoveFromSaveSet(dpy, w);
+    tray_remove(w);
 }
 
 void tray_handle_map(Window w) {
@@ -305,7 +329,7 @@ void tray_handle_resize(Window w) {
 
 void tray_handle_selection_clear(Atom selatom) {
     if (A_TRAY_SEL != None && selatom == A_TRAY_SEL) {
-        tray_active = 0; /* another manager took over */
+        tray_release(); /* another manager took over */
         drawbar();
     }
 }

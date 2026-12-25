@@ -617,8 +617,12 @@ int main(int argc, char **argv) {
             unmanage(e->window);
             break;
         }
+        case ReparentNotify:
+            tray_handle_reparent(ev.xreparent.window, ev.xreparent.parent);
+            break;
         case SelectionClear: {
             XSelectionClearEvent *e = &ev.xselectionclear;
+            if (e->window != traywin) break; /* from an old tray window */
             tray_handle_selection_clear(e->selection);
             break;
         }
