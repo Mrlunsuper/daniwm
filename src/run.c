@@ -69,7 +69,7 @@
 #define DEF_ACC 0xc4a7e7
 #define DEF_DIM 0x6e6a86
 
-#define MAXQ 4096
+#define MAXQ 16384
 #define HIST_MAX 200
 
 typedef enum { MODE_DRUN, MODE_FAV, MODE_POWER, MODE_CALC, MODE_TRANSLATE } Mode;
@@ -152,6 +152,7 @@ static int qlen;
 static int *filt;
 static int nfilt, capfilt;
 static int sel, scroll;
+static char run_err[160]; /* why the last launch or paste failed, shown in the footer */
 
 /* ============ helpers ============ */
 static char *xstrdup(const char *s) {
@@ -1142,14 +1143,16 @@ static size_t read_selection(int clipboard, char *out, size_t cap) {
 }
 
 /* ============ translate: "dani-ai --translate" in a child, UI keeps running ============ */
-#define TR_MAX 16384
-#define TR_TIMEOUT 120
+#define TR_MAX 65536
+#define TR_TIMEOUT 300
 enum { TR_IDLE, TR_BUSY, TR_DONE, TR_FAIL };
 static int tr_state = TR_IDLE, tr_out = -1, tr_err = -1;
 static pid_t tr_pid = -1;
 static char tr_buf[TR_MAX], tr_msg[1024];
 static size_t tr_len, tr_mlen;
 static time_t tr_start, tr_drawn;
+/* Scroll: first line shown (-1 = pick it in draw), all lines, lines that fit. */
+static int tr_top = -1, tr_total, tr_vis = 1;
 
 static void tr_stop(void) {
     if (tr_pid > 0) {
@@ -1166,10 +1169,12 @@ static void tr_reset(void) {
     tr_state = TR_IDLE;
     tr_len = tr_mlen = 0;
     tr_buf[0] = tr_msg[0] = 0;
+    tr_top = -1;
 }
 static void tr_fail(const char *msg) {
     tr_stop();
     tr_state = TR_FAIL;
+    tr_top = -1;
     snprintf(tr_msg, sizeof(tr_msg), "%s", msg);
 }
 static void tr_begin(void) {
@@ -1250,6 +1255,7 @@ static int tr_wait(int ms) {
     if (tr_out < 0 && tr_err < 0) {
         while (waitpid(tr_pid, &st, 0) < 0 && errno == EINTR) {}
         tr_pid = -1;
+        tr_top = -1;
         rtrim(tr_buf, &tr_len);
         rtrim(tr_msg, &tr_mlen);
         if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && tr_len) tr_state = TR_DONE;
@@ -1267,11 +1273,25 @@ static int tr_wait(int ms) {
     if (now != tr_drawn) { tr_drawn = now; return 1; }   /* tick the seconds */
     return 0;
 }
+/* Scroll the translate text. Returns 1 when the key is a scroll key. */
+static int tr_scroll(KeySym ks, int ctrl) {
+    int page = tr_vis > 1 ? tr_vis - 1 : 1;
+    if (ks == XK_Up || (ctrl && (ks == XK_k || ks == XK_K))) tr_top--;
+    else if (ks == XK_Down || (ctrl && (ks == XK_j || ks == XK_J))) tr_top++;
+    else if (ks == XK_Page_Up) tr_top -= page;
+    else if (ks == XK_Page_Down) tr_top += page;
+    else if (ks == XK_Home) tr_top = 0;
+    else if (ks == XK_End) tr_top = tr_total;
+    else return 0;
+    if (tr_top < 0) tr_top = 0;   /* draw() limits the other end */
+    return 1;
+}
 /* Add the PRIMARY or CLIPBOARD text to the query, on one line. */
 static int paste_text(int clipboard) {
     char tmp[MAXQ];
     size_t len = read_selection(clipboard, tmp, sizeof(tmp));
     size_t i = 0;
+    int full = len == sizeof(tmp) - 1;   /* read_selection dropped the rest */
     if (!len) return 0;
     for (size_t k = 0; k < len; k++)
         if ((unsigned char)tmp[k] < 0x20 || tmp[k] == 0x7f) tmp[k] = ' ';
@@ -1286,6 +1306,8 @@ static int paste_text(int clipboard) {
         i += (size_t)cl;
     }
     query[qlen] = 0;
+    if (full || i < len)
+        snprintf(run_err, sizeof(run_err), "text too long: only the first %d KB is used", MAXQ / 1024);
     return 1;
 }
 
@@ -1370,7 +1392,6 @@ static FcChar32 u8dec(const unsigned char *s, size_t left, int *cl) {
     }
     *cl = 1; return 0xFFFD;
 }
-static char run_err[160]; /* why the last launch failed, shown in the footer */
 static FontMisses misses;
 static XftFont *glyph_font(FcChar32 u) {
     if (u < 0x80 && f_main) return f_main;
@@ -2105,7 +2126,8 @@ static const char *placeholder(void) {
 static const char *help_hint(void) {
     if (mode == MODE_CALC) return "\xe2\x86\xb5 copy \xc2\xb7 esc quit";
     if (mode == MODE_TRANSLATE)
-        return tr_state == TR_DONE ? "\xe2\x86\xb5 copy \xc2\xb7 esc quit"
+        return tr_state == TR_DONE && tr_total <= tr_vis ? "\xe2\x86\xb5 copy \xc2\xb7 esc quit"
+            : tr_state == TR_DONE ? "\xe2\x86\xb5 copy \xc2\xb7 \xe2\x86\x91\xe2\x86\x93 scroll \xc2\xb7 esc quit"
             : "\xe2\x86\xb5 translate \xc2\xb7 ctrl+v paste \xc2\xb7 esc quit";
     return "\xe2\x86\x91\xe2\x86\x93 move \xc2\xb7 \xe2\x86\xb5 run \xc2\xb7 esc quit";
 }
@@ -2139,8 +2161,7 @@ static int hit_entry(int mx, int my) {
 /* The end of s that fits in maxw, so long input shows its last part. */
 static const char *text_tail(const char *s, int maxw) {
     const char *p = s + strlen(s);
-    if (runs_w(NULL, s) <= maxw) return s;
-    while (p > s) {
+    while (p > s) {   /* never measure all of s: Xft widths overflow at 32767 px */
         const char *q = p - 1;
         while (q > s && ((unsigned char)*q & 0xC0) == 0x80) q--;
         if (runs_w(NULL, q) > maxw) break;
@@ -2148,37 +2169,34 @@ static const char *text_tail(const char *s, int maxw) {
     }
     return p;
 }
-/* Draw s wrapped at spaces to maxw, at most max_lines lines; "..." if cut.
- * Returns the number of lines drawn. */
-static int draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int max_lines, const char *s) {
+/* Wrap s at spaces to maxw and draw at most max of its lines, from line first,
+ * with that line at y. Returns the number of lines in all of s. */
+static int draw_wrapped(XftColor *c, int x, int y, int maxw, int lh, int first, int max, const char *s) {
     char line[1024];
     int nl = 0;
-    while (*s && nl < max_lines) {
-        size_t len = 0, cut = 0;
-        const char *p = s;
-        while (*p && *p != '\n') {
-            unsigned char ch = (unsigned char)*p;
-            int cl = ch < 0x80 ? 1 : (ch >> 5) == 6 ? 2 : (ch >> 4) == 14 ? 3 : (ch >> 3) == 30 ? 4 : 1;
-            int k;
-            for (k = 1; k < cl && p[k]; k++) {}
-            if (k < cl || len + (size_t)cl >= sizeof(line)) break;
-            memcpy(line + len, p, (size_t)cl);
-            line[len + (size_t)cl] = 0;
-            if (len > 0 && runs_w(NULL, line) > maxw) break;
+    for (; *s; nl++) {
+        size_t in = 0, len = 0, cut_in = 0, cut = 0;
+        int w = 0;
+        while (s[in] && s[in] != '\n' && len < sizeof(line) - 5) {
+            char ch[5];
+            int cl;
+            u8dec((const unsigned char *)s + in, strnlen(s + in, 4), &cl);
+            memcpy(ch, s + in, (size_t)cl);
+            ch[cl] = 0;
+            if (cl == 1 && (ch[0] & 0x80)) ch[0] = '?';   /* bad byte */
+            if (ch[0] == '\t') ch[0] = ' ';
+            w += runs_w(NULL, ch);
+            if (len > 0 && w > maxw && ch[0] != ' ') break;
+            memcpy(line + len, ch, (size_t)cl);
             len += (size_t)cl;
-            p += cl;
-            if (ch == ' ') cut = len;
+            in += (size_t)cl;
+            if (ch[0] == ' ') { cut = len; cut_in = in; }
         }
-        if (len == 0 && *p && *p != '\n') break;   /* bad byte: stop */
-        if (*p && *p != '\n' && cut > 0) { len = cut; p = s + cut; }
+        if (s[in] && s[in] != '\n' && cut > 0) { len = cut; in = cut_in; }
         line[len] = 0;
-        runs_draw(NULL, c, x, y + nl * lh, line);
-        nl++;
-        s = p;
+        if (nl >= first && nl - first < max) runs_draw(NULL, c, x, y + (nl - first) * lh, line);
+        s += in;
         if (*s == '\n') s++;
-        else while (*s == ' ') s++;
-        if (*s && nl == max_lines)
-            runs_draw(NULL, c, x + runs_w(NULL, line) + 4, y + (nl - 1) * lh, "...");
     }
     return nl;
 }
@@ -2296,28 +2314,34 @@ static void draw(void) {
         int ty = top + (f_main ? f_main->ascent : 14);
         int lines = (HH - footer_h - opt_pad_b - 4 - top) / lh;
         char wait[64];
-        int used;
+        const char *res = NULL;
+        XftColor *rc = &c_fg;
+        int nq, nr = 0, start, maxtop;
         if (lines < 1) lines = 1;
-        if (tr_state == TR_IDLE) {
-            if (qlen) draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines, query);
-        } else {
-            /* original on top (at most half), a rule, then the result */
-            used = qlen ? draw_wrapped(&c_dim, 20, ty, WW - 40, lh, lines / 2 > 0 ? lines / 2 : 1, query) : 0;
-            if (used) {
-                XSetForeground(dpy, gc, c_div.pixel);
-                XFillRectangle(dpy, win, gc, 20, top + used * lh + lh / 2, (unsigned)(WW - 40), 1);
-                used++;
-            }
-            ty += used * lh;
-            lines = lines - used > 0 ? lines - used : 1;
-            if (tr_state == TR_DONE) {
-                draw_wrapped(&c_fg, 20, ty, WW - 40, lh, lines, tr_buf);
-            } else if (tr_state == TR_FAIL) {
-                draw_wrapped(&c_acc, 20, ty, WW - 40, lh, lines, tr_msg);
-            } else {
-                snprintf(wait, sizeof(wait), "translating\xe2\x80\xa6 %ds", (int)(time(NULL) - tr_start));
-                runs_draw(NULL, &c_dim, 20, ty, wait);
-            }
+        if (tr_state == TR_DONE) res = tr_buf;
+        else if (tr_state == TR_FAIL) { res = tr_msg; rc = &c_acc; }
+        else if (tr_state == TR_BUSY) {
+            snprintf(wait, sizeof(wait), "translating\xe2\x80\xa6 %ds", (int)(time(NULL) - tr_start));
+            res = wait; rc = &c_dim;
+        }
+        /* one scrolled text: the original, a rule, the result */
+        nq = draw_wrapped(&c_dim, 20, 0, WW - 40, lh, 0, 0, query);
+        if (res) nr = draw_wrapped(rc, 20, 0, WW - 40, lh, 0, 0, res);
+        start = nq && nr ? nq + 1 : nq;
+        tr_total = start + nr;
+        tr_vis = lines;
+        maxtop = tr_total > lines ? tr_total - lines : 0;
+        if (tr_top < 0) tr_top = tr_state == TR_DONE || tr_state == TR_FAIL ? start : maxtop;
+        if (tr_top > maxtop) tr_top = maxtop;
+        if (tr_top < nq) draw_wrapped(&c_dim, 20, ty, WW - 40, lh, tr_top, lines, query);
+        if (start > nq && nq >= tr_top && nq - tr_top < lines) {
+            XSetForeground(dpy, gc, c_div.pixel);
+            XFillRectangle(dpy, win, gc, 20, top + (nq - tr_top) * lh + lh / 2, (unsigned)(WW - 40), 1);
+        }
+        if (res) {
+            int skip = tr_top > start ? tr_top - start : 0;   /* result lines above the view */
+            int row = start + skip - tr_top;
+            draw_wrapped(rc, 20, ty + row * lh, WW - 40, lh, skip, lines - row, res);
         }
     } else {
         int per = opt_cols * opt_lines;
@@ -2390,7 +2414,11 @@ static void draw(void) {
         int vis = (mode == MODE_DRUN) ? list_rows : opt_cols * opt_lines;
         XSetForeground(dpy, gc, c_div.pixel);
         XFillRectangle(dpy, win, gc, 0, HH - footer_h, (unsigned)WW, 1);
-        if (mode == MODE_CALC || mode == MODE_TRANSLATE) {
+        if (mode == MODE_TRANSLATE && tr_total > tr_vis) {
+            int end = tr_top + tr_vis;
+            snprintf(cnt, sizeof(cnt), "%s%s %d/%d", tr_top > 0 ? "\xe2\x96\xb4" : "",
+                end < tr_total ? "\xe2\x96\xbe" : "", end, tr_total);
+        } else if (mode == MODE_CALC || mode == MODE_TRANSLATE) {
             snprintf(cnt, sizeof(cnt), "%s", mode == MODE_CALC ? "math" : "dani-ai");
         } else {
             snprintf(cnt, sizeof(cnt), "%d/%d", nfilt ? sel + 1 : 0, nfilt);
@@ -2778,6 +2806,7 @@ int main(int argc, char **argv) {
             buf[n] = 0;
             run_err[0] = 0;
             if (ks == XK_Escape) { tr_stop(); return 0; }
+            else if (mode == MODE_TRANSLATE && tr_scroll(ks, ctrl)) draw();
             else if (ks == XK_Return || ks == XK_KP_Enter) activate();
             else if (ks == XK_BackSpace) {
                 if (ctrl) { query[0] = 0; qlen = 0; }
@@ -2842,6 +2871,12 @@ int main(int argc, char **argv) {
             if (idx >= 0 && idx < nfilt && idx != sel) { sel = idx; draw(); }
         } else if (ev.type == ButtonPress) {
             int idx;
+            if (mode == MODE_TRANSLATE) {
+                KeySym k = ev.xbutton.button == Button4 ? XK_Up : ev.xbutton.button == Button5 ? XK_Down : NoSymbol;
+                for (int i = 0; i < 3; i++) tr_scroll(k, 0);
+                if (k != NoSymbol) draw();
+                continue;
+            }
             if (ev.xbutton.button == Button4) { /* scroll up */
                 if (mode == MODE_DRUN) move_sel(-1); else move_sel(-opt_cols);
                 draw(); continue;

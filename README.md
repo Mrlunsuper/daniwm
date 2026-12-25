@@ -292,7 +292,8 @@ Bar right side: Nerd Font icons + values (`CPU MEM BAT VOL DD/MM HH:MM`, custom 
   input, `Ctrl+V` pastes, `Enter` translates (Vietnamese → English, others →
   Vietnamese), `Enter` again copies the result + prints it to stdout. The last
   selected text is translated each time the window opens (one API call), even if
-  it is old: `Ctrl+U` clears it. Text over 4 KB is cut. Config at `~/.config/daniwm/run.config`
+  it is old: `Ctrl+U` clears it. Long text scrolls (arrows, `PgUp`/`PgDn`, `Home`/`End`,
+  wheel). Text over 16 KB is cut, and the footer says so. Config at `~/.config/daniwm/run.config`
   (symlinked to the repo, `app = icon;name;cmd`, `power = ...`, empty icon → first
   letter; `cols`/`lines`/`font`; the first `app`/`power` line clears defaults). Keys:
   `↑↓←→`/`Ctrl+hjkl` to move, `Enter` to run

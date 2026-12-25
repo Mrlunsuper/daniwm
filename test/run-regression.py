@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory() as tmp:
         print('PASS: translate prefill, restart on edit, Enter twice copies')
 
         # A long selection is cut to its start, never in the middle of a character.
-        long_text = 'Tiếng Việt có dấu rất dài. ' * 200
+        long_text = 'Tiếng Việt có dấu rất dài. ' * 800
         (home / 'long.txt').write_text(long_text)
         (tools / 'xclip').write_text(f'#!/bin/sh\ncat {home}/long.txt\n')
         (tools / 'dani-ai').write_text(f'#!/bin/sh\ncat > {home}/got\necho ok\n')
@@ -187,7 +187,7 @@ with tempfile.TemporaryDirectory() as tmp:
         key('key', 'Escape')
         proc.communicate(timeout=3)
         got = (home / 'got').read_bytes().decode('utf-8')
-        assert 4000 < len(got.encode()) < 4096 and long_text.startswith(got), len(got)
+        assert 16000 < len(got.encode()) < 16384 and long_text.startswith(got), len(got)
         print('PASS: long selection keeps its start as valid UTF-8')
 
         # A competing grab must cause a bounded failure, not a dead launcher.
