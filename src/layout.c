@@ -40,7 +40,7 @@ static void raise_floats(int mon) { /* mon < 0: all monitors */
             kids[nf - 1 - i] = tmp;
         }
         if (nf > 0) {
-            XRaiseWindow(dpy, kids[0]);
+            raise_win(kids[0]);
             if (nf > 1) XRestackWindows(dpy, kids, (int)nf);
         }
     }
@@ -244,7 +244,7 @@ void arrange(void) {
                 XSetWindowBorderWidth(dpy, c->win, 0);
                 XMoveResizeWindow(dpy, c->win, mons[m].x, mons[m].y, (unsigned)mons[m].w, (unsigned)mons[m].h);
                 XMapWindow(dpy, c->win);
-                XRaiseWindow(dpy, c->win);
+                raise_win(c->win);
                 continue;
             }
             if (c->floating) {
@@ -256,10 +256,10 @@ void arrange(void) {
     }
     raise_floats(-1); /* floats above tiled, keeping their stacking */
     for (Dock *d = docks; d; d = d->next)
-        XRaiseWindow(dpy, d->win);
+        raise_win(d->win);
     for (Client *c = clients; c; c = c->next) {
         if (c->ws == curws && c->fullscreen)
-            XRaiseWindow(dpy, c->win);
+            raise_win(c->win);
     }
     overview_top(); /* Structural restacks must not cover the keyboard grab UI. */
     XSync(dpy, False);

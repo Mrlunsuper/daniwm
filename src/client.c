@@ -84,14 +84,54 @@ void swap_order(Client *a, Client *b) {
     else { *pa = b; b->next = ta; *pb = a; a->next = tb; }
 }
 
+/* ---- popups ----
+ * Mapped override-redirect windows (menus, notifications, dani-run), kept
+ * from root Map/Unmap events. Managed windows are never raised over them. */
+static Window *popups = NULL;
+static unsigned npopups = 0, cappopups = 0;
+static int is_popup(Window w) {
+    for (unsigned i = 0; i < npopups; i++) if (popups[i] == w) return 1;
+    return 0;
+}
+void popup_add(Window w) {
+    if (w == bar || w == traywin || is_popup(w)) return;
+    if (npopups == cappopups) {
+        unsigned nc = cappopups ? cappopups * 2 : 8;
+        Window *np = realloc(popups, nc * sizeof(*np));
+        if (!np) return;
+        popups = np; cappopups = nc;
+    }
+    popups[npopups++] = w;
+}
+void popup_del(Window w) {
+    for (unsigned i = 0; i < npopups; i++)
+        if (popups[i] == w) { popups[i] = popups[--npopups]; return; }
+}
+/* Raise a managed window, but keep it under the popups. A popup below every
+ * client (a desktop widget) does not count. */
+void raise_win(Window w) {
+    Window r, p, *kids = NULL, above = None;
+    unsigned nk = 0;
+    int seen = 0;
+    if (npopups && XQueryTree(dpy, root, &r, &p, &kids, &nk) && kids)
+        for (unsigned i = 0; i < nk && above == None; i++) {
+            if (!seen) seen = find(kids[i]) != NULL;
+            else if (is_popup(kids[i])) above = kids[i];
+        }
+    if (kids) XFree(kids);
+    if (above == None) { XRaiseWindow(dpy, w); return; }
+    XWindowChanges wc = { .sibling = above, .stack_mode = Below };
+    XConfigureWindow(dpy, w, CWSibling | CWStackMode, &wc);
+}
+
 /* ---- actions ---- */
 /* Stacking: docks/panels always on top of normal windows, fullscreen above
  * everything (covers bar/panels). _NET_WM_STATE_ABOVE windows (e.g. dani-run)
  * are raised last so they stay above everything including docks/fullscreen. */
 void keep_docks_on_top(void) {
-    for (Dock *d = docks; d; d = d->next) XRaiseWindow(dpy, d->win);
+    for (Dock *d = docks; d; d = d->next) raise_win(d->win);
     for (Client *c = clients; c; c = c->next)
-        if (c->ws == curws && c->fullscreen) XRaiseWindow(dpy, c->win);
+        if (c->ws == curws && c->fullscreen) raise_win(c->win);
     /* Raise _NET_WM_STATE_ABOVE windows (override_redirect popups like dani-run)
      * above everything else. */
     if (A_NET_WM_STATE_ABOVE != None) {
@@ -99,8 +139,10 @@ void keep_docks_on_top(void) {
         unsigned nch = 0;
         if (XQueryTree(dpy, root, &rwin, &parent, &ch, &nch)) {
             for (unsigned i = 0; i < nch; i++)
-                if (ewmh_hasstate(ch[i], A_NET_WM_STATE_ABOVE))
-                    XRaiseWindow(dpy, ch[i]);
+                if (ewmh_hasstate(ch[i], A_NET_WM_STATE_ABOVE)) {
+                    if (find(ch[i])) raise_win(ch[i]);
+                    else XRaiseWindow(dpy, ch[i]);
+                }
             if (ch) XFree(ch);
         }
     }
@@ -185,7 +227,7 @@ static void focus_ex(Client *c, int raise) {
     }
     if (raise && (c->floating || c->fullscreen)) {
         trap_errors(dpy);
-        XRaiseWindow(dpy, c->win);
+        raise_win(c->win);
         untrap_errors(dpy);
         keep_docks_on_top();
     }
@@ -395,7 +437,7 @@ void toggle_floating_sel(void) {
         clamp_float_geom(&sel->fx, &sel->fy, &sel->fw, &sel->fh);
         if (sel->fw > 0 && sel->fh > 0)
             XMoveResizeWindow(dpy, sel->win, sel->fx, sel->fy, (unsigned)sel->fw, (unsigned)sel->fh);
-        XRaiseWindow(dpy, sel->win);
+        raise_win(sel->win);
         keep_docks_on_top();
     }
     arrange();

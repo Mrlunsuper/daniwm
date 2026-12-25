@@ -386,7 +386,11 @@ int main(int argc, char **argv) {
         for (unsigned i = 0; i < nk; i++) {
             XWindowAttributes a;
             if (kids[i] == bar || kids[i] == traywin) continue;
-            if (!XGetWindowAttributes(dpy, kids[i], &a) || a.override_redirect) continue;
+            if (!XGetWindowAttributes(dpy, kids[i], &a)) continue;
+            if (a.override_redirect) {
+                if (a.map_state == IsViewable) popup_add(kids[i]);
+                continue;
+            }
             if (a.map_state == IsViewable) { manage(kids[i]); continue; }
             /* Hidden window carrying our desktop hint was managed before the
              * restart (lives on another workspace): adopt it back. Windows
@@ -581,9 +585,11 @@ int main(int argc, char **argv) {
         }
         case MapNotify:
             if (tray_has(ev.xmap.window)) { tray_handle_map(ev.xmap.window); break; }
+            if (ev.xmap.event == root && ev.xmap.override_redirect) popup_add(ev.xmap.window);
             break;
         case UnmapNotify: {
             XUnmapEvent *e = &ev.xunmap;
+            popup_del(e->window);
             if (e->window == bar) break;
             if (tray_has(e->window)) { tray_handle_unmap(e->window); break; }
             if (find_dock(e->window)) {

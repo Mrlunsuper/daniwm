@@ -28,5 +28,8 @@ void    toggle_floating_sel(void);
 void    zoom(int n);
 void    ws_toggle(int n);
 void    keep_docks_on_top(void);
+void    popup_add(Window w); /* override-redirect window mapped */
+void    popup_del(Window w);
+void    raise_win(Window w); /* raise a managed window, but under popups */
 void    quit(void);
 void    restart(void); /* exec fresh binary, clients survive (restart-in-place) */

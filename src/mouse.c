@@ -224,7 +224,7 @@ void drag_motion(int px, int py) {
     if (!drag.promoted) {
         c->floating = 1;
         drag.promoted = 1;
-        XRaiseWindow(dpy, c->win);
+        raise_win(c->win);
         keep_docks_on_top();
     }
     if (drag.mode == 2) {
