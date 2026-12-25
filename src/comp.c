@@ -1211,6 +1211,13 @@ static double win_dim(const Win *w) {
     return opt_dim;
 }
 
+/* alpha a of w without its own opacity: the part that comes from a fade */
+static double fade_part(const Win *w, double a) {
+    double op = (double)w->opacity / (double)OPAQUE;
+    double f = op > 0.0 ? a / op : a;
+    return f > 1.0 ? 1.0 : f;
+}
+
 static int should_shadow(const Win *w) {
     if (!opt_shadow) return 0;
     if (w->dock) return 0;
@@ -1262,6 +1269,7 @@ static int exit_layer_from(Win *w, long long now, ExitLayer *layer) {
     layer->alpha = (double)w->opacity / OPAQUE *
         opening_alpha(w, animation_value(&w->opening, w->id, w->generation, now));
     layer->dim = win_dim(w);
+    layer->shadow = should_shadow(w) ? fade_part(w, layer->alpha) : 0.0;
     layer->shaped = w->shaped; layer->nclip = (unsigned)w->n_clip;
     layer->bw = w->bw; layer->argb = w->depth == 32;
     layer->radius = win_rounded(w) ? corner_radius(layer->width, layer->height) : 0;
@@ -1588,8 +1596,9 @@ static void fill_round(Picture src, int x, int y, int w, int h, int r) {
     }
 }
 
-/* r > 0: rounded window, so the shadow is rounded and also fills the corners. */
-static void paint_shadow(int x, int y, int w, int h, int r) {
+/* r > 0: rounded window, so the shadow is rounded and also fills the corners.
+ * a: strength, below 1 while the window fades. */
+static void paint_shadow(int x, int y, int w, int h, int r, double a) {
     const ShadowLayer *layers = shadow_layers;
     /* P5: cửa sổ (mờ đục) sẽ phủ phần giữa -> chỉ vẽ vành bóng, khỏi blend
      * phần bị che (overdraw phí). Vành = bao ngoài trừ hộp cửa sổ = 4 rect. */
@@ -1616,22 +1625,26 @@ static void paint_shadow(int x, int y, int w, int h, int r) {
             XRenderColor c = { .red = 0, .green = 0, .blue = 0, .alpha = layers[i].alpha };
             shadow_fill[i] = XRenderCreateSolidFill(dpy, &c);
         }
-        Picture p = shadow_fill[i];
+        Picture p = shadow_fill[i], faded = None;
+        if (a < 0.999) {
+            XRenderColor c = { .alpha = (unsigned short)(layers[i].alpha * a) };
+            p = faded = XRenderCreateSolidFill(dpy, &c);
+        }
         if (!p) continue;
-        if (r > 0) {
+        if (r > 0)
             fill_round(p, x - layers[i].grow, y - layers[i].grow + layers[i].dy,
                 w + layers[i].grow * 2, h + layers[i].grow * 2, r + layers[i].grow);
-            continue;
-        }
-        XRenderComposite(dpy, PictOpOver, p, None, back_pict,
-            0, 0, 0, 0,
-            x - layers[i].grow, y - layers[i].grow + layers[i].dy,
-            (unsigned)(w + layers[i].grow * 2), (unsigned)(h + layers[i].grow * 2));
+        else
+            XRenderComposite(dpy, PictOpOver, p, None, back_pict,
+                0, 0, 0, 0,
+                x - layers[i].grow, y - layers[i].grow + layers[i].dy,
+                (unsigned)(w + layers[i].grow * 2), (unsigned)(h + layers[i].grow * 2));
+        if (faded != None) XRenderFreePicture(dpy, faded);
     }
     back_clip_reset(); /* trả clip về hộp damage (hoặc None) */
     /* Rounded: the 4 corner squares get the real shadow, only outside the
      * arc (never under the window); the mask holds its per-pixel alpha. */
-    Picture cs = r > 0 ? corner_mask(r, r, 2, 1.0) : None;
+    Picture cs = r > 0 ? corner_mask(r, r, 2, a) : None;
     if (cs && shadow_black == None) {
         XRenderColor c = { .alpha = 0xffff };
         shadow_black = XRenderCreateSolidFill(dpy, &c);
@@ -2052,6 +2065,8 @@ static void paint_exits(Window before, long long now, unsigned char *drawn, int 
             if (r) r = corner_radius(fw, fh);
             scale_pict(s->picture, sc);
         }
+        double sa = s->slide ? s->shadow : s->shadow * (1.0 - t);
+        if (sa > 0.0) paint_shadow(x, y, fw, fh, r, sa);
         if (s->shaped) {
             XRectangle clips[256];
             for (unsigned i = 0; i < s->nclip; i++)
@@ -2321,12 +2336,10 @@ static void repaint(void) {
             fprintf(stderr, "dani-comp: draw 0x%lx at %d,%d %dx%d a=%.2f shaped=%d\n",
                 (unsigned long)w->id, dx, dy, fw, fh, a, w->shaped);
         int rr = win_rounded(w) ? corner_radius(fw, fh) : 0;
-        if (should_shadow(w) && a > 0.05) paint_shadow(dx, dy, fw, fh, rr);
-        if (win_blurs(w) && sc == 1.0) { /* full blur under any opacity; only the fade dims it */
-            double op = (double)w->opacity / (double)OPAQUE;
-            double ba = op > 0.0 ? a / op : a;
-            paint_blur(w, dx, dy, fw, fh, rr, ba > 1.0 ? 1.0 : ba);
-        }
+        /* shadow and blur keep full strength under any opacity; only the fade dims them */
+        double fa = fade_part(w, a);
+        if (should_shadow(w)) paint_shadow(dx, dy, fw, fh, rr, fa);
+        if (win_blurs(w) && sc == 1.0) paint_blur(w, dx, dy, fw, fh, rr, fa);
         /* shaped window: clip picture ĐÍCH (back_buf) theo bounding shape
          * dịch sang toạ độ root — clip trên picture nguồn bị Xvfb bỏ qua
          * với pixmap redirect (đã đo thử; picom cũng clip phía đích). */
