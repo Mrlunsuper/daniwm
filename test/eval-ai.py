@@ -3,7 +3,8 @@
 
 Usage: ./test/eval-ai.py [--runs N] [--ai PATH] [--jobs N] [--keep DIR] [TASK ...]
 Uses the API settings of ~/.config/dani-ai/config.json, so it costs tokens. Not part of CI.
-Each run is in a bwrap sandbox: no access to $HOME, and the agent never gets the API key.
+Each run is in a bwrap sandbox without network and without /home. The agent reaches the API only
+through a proxy on a Unix socket, and never gets the API key.
 """
 import argparse
 import http.server
@@ -12,6 +13,8 @@ import os
 import random
 import re
 import shutil
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -27,6 +30,50 @@ STEP_TIMEOUT = 150
 
 
 # ---------------------------------------------------------------- proxy
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: they could send the API key to another host."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)    # HTTPServer expects a host and a port
+        self.server_name, self.server_port = "localhost", 0
+
+
+# Runs in the sandbox: starts argv[2:] and connects 127.0.0.1:8000 to the Unix socket argv[1].
+RELAY = """
+import socket, subprocess, sys, threading
+
+def pump(a, b):
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+def serve():
+    while True:
+        a = server.accept()[0]
+        b = socket.socket(socket.AF_UNIX)
+        b.connect(sys.argv[1])
+        for pair in ((a, b), (b, a)):
+            threading.Thread(target=pump, args=pair, daemon=True).start()
+
+server = socket.create_server(("127.0.0.1", 8000))
+threading.Thread(target=serve, daemon=True).start()
+sys.exit(subprocess.call(sys.argv[2:]))
+"""
+
 
 class Proxy(http.server.BaseHTTPRequestHandler):
     """Adds the API key and counts tokens. The first path part is the run id."""
@@ -48,6 +95,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
 
     def forward(self):
         _, run, path = self.path.split("/", 2)
+        if path != "chat/completions" or run not in self.stats:
+            return self.send_error(404)
         body = self.rfile.read(int(self.headers["Content-Length"]))
         s = self.stats[run]
         s["requests"] += 1
@@ -55,7 +104,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             "Content-Type": "application/json", "Authorization": "Bearer " + self.key,
             "User-Agent": "dani-ai-eval"})
         try:
-            res = urllib.request.urlopen(req, timeout=120)
+            res = OPENER.open(req, timeout=120)
         except urllib.error.HTTPError as e:
             res = e
         except OSError as e:
@@ -84,10 +133,11 @@ class Proxy(http.server.BaseHTTPRequestHandler):
 class Box:
     """One run: a directory that the sandbox can write, and nothing else."""
 
-    def __init__(self, ai, port, run):
+    def __init__(self, ai, sock, run):
         self.host = Path(tempfile.mkdtemp(prefix="dani-eval-"))
         self.name = "/tmp/e-" + run     # a new path for each run: the provider caches equal requests
-        self.ai, self.port, self.run_id = ai, port, run
+        self.ai, self.sock, self.run_id = ai, sock, run
+        self.log = ""   # not a file in self.host: the sandbox could replace it with a link
         self.home = self.host / "home"
         self.work = self.host / "work"
         self.work.mkdir()
@@ -105,10 +155,11 @@ class Box:
     def exec(self, cmd, cwd="work", stdin="", timeout=30):
         env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": self.name + "/home",
                "PYTHONDONTWRITEBYTECODE": "1", "DANI_AI_API_KEY": "none", "DANI_AI_MODEL": Proxy.model,
-               "DANI_AI_API_BASE": "http://127.0.0.1:%d/%s" % (self.port, self.run_id)}
+               "DANI_AI_API_BASE": "http://127.0.0.1:8000/" + self.run_id}
         args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/home",
                 "--tmpfs", "/root", "--tmpfs", "/run", "--tmpfs", "/tmp", "--bind", str(self.host), self.name,
-                "--ro-bind", str(self.ai), "/tmp/dani-ai", "--unshare-pid", "--die-with-parent",
+                "--ro-bind", str(self.ai), "/tmp/dani-ai", "--ro-bind", self.sock, "/tmp/api.sock",
+                "--unshare-all", "--die-with-parent",
                 "--new-session", "--clearenv", "--chdir", self.name + "/" + cwd]
         for k, v in env.items():
             args += ["--setenv", k, v]
@@ -121,9 +172,9 @@ class Box:
                    "commit -qm init"], cwd)
 
     def ask(self, prompt, cwd="work", stdin="", args=()):
-        code, text = self.exec(["python3", "/tmp/dani-ai", "--yolo", *args, prompt], cwd, stdin, STEP_TIMEOUT)
-        self.write("log.txt", (self.host / "log.txt").read_text() + text
-                   if (self.host / "log.txt").exists() else text)
+        text = self.exec(["python3", "-c", RELAY, "/tmp/api.sock", "python3", "/tmp/dani-ai", "--yolo", *args,
+                          prompt], cwd, stdin, STEP_TIMEOUT)[1]
+        self.log += text
         return text
 
     def python(self, code, cwd="work"):
@@ -313,18 +364,19 @@ TASKS = [fix_bug, rename, find_value, piped_log, locked_dir, parent_rules, home_
 
 # ---------------------------------------------------------------- main
 
-def run_one(task, n, ai, port, keep):
+def run_one(task, n, ai, sock, keep):
     run = "%s-%d-%s" % (task.__name__, n, os.urandom(3).hex())
     stats = Proxy.stats[run] = {"requests": 0, "tokens": 0, "peak": 0, "errors": 0}
-    box, start = Box(ai, port, run), time.monotonic()
+    box, start = Box(ai, sock, run), time.monotonic()
     try:
         ok, why = bool(task(box)), ""
     except Exception as e:  # a missing file or a timeout is a failed run
         ok, why = False, type(e).__name__
+    finally:
+        box.close()
     stats.update(ok=ok, why=why, seconds=time.monotonic() - start)
     if keep:
-        shutil.copy(box.host / "log.txt", Path(keep) / (run + ("-ok" if ok else "-FAIL") + ".txt"))
-    box.close()
+        (Path(keep) / (run + ("-ok" if ok else "-FAIL") + ".txt")).write_text(box.log)
     return stats
 
 
@@ -344,32 +396,43 @@ def main():
     if args.keep:
         os.makedirs(args.keep, exist_ok=True)
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dani-ai/config.json"
-    cfg = json.loads(config.read_text())
-    Proxy.base, Proxy.key, Proxy.model = cfg["base"].rstrip("/"), cfg["api_key"], cfg["model"]
+    cfg = json.loads(config.read_text()) if config.exists() else {}
+    base, Proxy.key, Proxy.model = (os.environ.get("DANI_AI_" + env) or cfg.get(name) for env, name in (
+        ("API_BASE", "base"), ("API_KEY", "api_key"), ("MODEL", "model")))
+    if not (base and Proxy.key and Proxy.model):
+        p.error("set base, api_key and model in %s" % config)
+    Proxy.base = base.rstrip("/")
     Proxy.verbose = args.verbose
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory(prefix="dani-eval-api-") as d:
+        server = Server(d + "/api.sock", Proxy)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        measure(args, [names[t] for t in args.tasks] or TASKS, d + "/api.sock")
 
-    tasks = [names[t] for t in args.tasks] or TASKS
+
+def measure(args, tasks, sock):
     print("model %s, %d runs per task" % (Proxy.model, args.runs), flush=True)
     print("%-14s %6s %9s %12s %12s %6s  %s" % ("task", "pass", "requests", "input tokens", "peak tokens",
                                                 "sec", "notes"))
     total = passed = tokens = 0
     with ThreadPoolExecutor(args.jobs) as pool:
-        jobs = {t: [pool.submit(run_one, t, n, args.ai.resolve(), server.server_port, args.keep)
-                    for n in range(args.runs)] for t in tasks}
-        for t, futures in jobs.items():
-            rs = [f.result() for f in futures]
-            mean = {k: sum(r[k] for r in rs) / len(rs) for k in ("requests", "tokens", "peak", "seconds")}
-            good = sum(r["ok"] for r in rs)
-            notes = sorted({r["why"] for r in rs if r["why"]})
-            errors = sum(r["errors"] for r in rs)
-            if errors:
-                notes.append("%d API errors" % errors)
-            print("%-14s %6s %9.1f %12d %12d %6.0f  %s" % (
-                t.__name__, "%d/%d" % (good, len(rs)), mean["requests"], mean["tokens"], mean["peak"],
-                mean["seconds"], ", ".join(notes)), flush=True)
-            total, passed, tokens = total + len(rs), passed + good, tokens + sum(r["tokens"] for r in rs)
+        try:
+            jobs = {t: [pool.submit(run_one, t, n, args.ai.resolve(), sock, args.keep)
+                        for n in range(args.runs)] for t in tasks}
+            for t, futures in jobs.items():
+                rs = [f.result() for f in futures]
+                mean = {k: sum(r[k] for r in rs) / len(rs) for k in ("requests", "tokens", "peak", "seconds")}
+                good = sum(r["ok"] for r in rs)
+                notes = sorted({r["why"] for r in rs if r["why"]})
+                errors = sum(r["errors"] for r in rs)
+                if errors:
+                    notes.append("%d API errors" % errors)
+                print("%-14s %6s %9.1f %12d %12d %6.0f  %s" % (
+                    t.__name__, "%d/%d" % (good, len(rs)), mean["requests"], mean["tokens"], mean["peak"],
+                    mean["seconds"], ", ".join(notes)), flush=True)
+                total, passed, tokens = total + len(rs), passed + good, tokens + sum(r["tokens"] for r in rs)
+        except KeyboardInterrupt:
+            pool.shutdown(wait=False, cancel_futures=True)  # queued runs would still cost tokens
+            raise
     print("total: %d/%d passed, %d input tokens" % (passed, total, tokens))
 
 
