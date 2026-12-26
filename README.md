@@ -576,7 +576,11 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 - Can file config vi WM mo terminal khong co env cua shell.
 - `~/.config/dani-ai/system.md`: huong dan rieng cua ban, them sau prompt
   co san (mau: `ai.system.example`).
-- `AGENTS.md` o thu muc lam viec: quy tac rieng cua du an, cung duoc them vao.
+- `AGENTS.md`: quy tac rieng cua du an, cung duoc them vao. Trong git repo,
+  dani-ai doc moi `AGENTS.md` tu goc repo den thu muc lam viec. Khi agent vao
+  mot du an khac o ben duoi thu muc lam viec, `AGENTS.md` cua du an do duoc
+  doc luc ay (hien dong `also read ...`).
+- Prompt cung co nhanh git va danh sach file da doi luc bat dau phien.
 - File cu `~/.config/daniwm/ai.*` khong con duoc doc. Ban co the xoa tay.
 
 ### Trong REPL
@@ -639,6 +643,8 @@ Danh sach lenh `bash` (tuy chon) trong `config.json`:
 - Mau day du: `ai.config.example.json` (exclude cac lenh nguy hiem: xoa file,
   o dia, quyen, process, git push/reset, cai package, mang).
 - `grep` dung `rg` neu co (nhanh, theo `.gitignore`), khong thi dung Python.
+- `bash` nho thu muc: sau `cd src`, cac lenh va duong dan tuong doi tiep theo
+  bat dau tu `src`. `cd` ra ngoai thu muc lam viec khong duoc nho.
 - `bash`: timeout 120 s (toi da 600 s), output dai bi cat giua.
   Khi het gio hoac Ctrl+C, ca process group bi kill.
 
@@ -678,6 +684,9 @@ Tool mau (`make install-user` copy vao `~/.config/dani-ai/tools/`):
 - Ky tu dieu khien (escape sequence) tu model va tool bi loc khi hien thi.
 - Loi 429/500/502/503/504 duoc thu lai toi da 2 lan.
 - Test: `make check-ai` (mock server, khong can key that).
+- Do chat luong: `./test/eval-ai.py --runs 3` cho model that lam 8 bai nho trong
+  sandbox `bwrap` va cham diem. Lenh nay dung API key cua ban va ton token.
+  `--ai FILE` do mot ban dani-ai khac, de so sanh truoc va sau khi sua.
 
 ## Verify (headless, works from Wayland)
 

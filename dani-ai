@@ -616,16 +616,26 @@ BUILTIN_TOOLS = [
          "'src/**/*.c' matches the path.", {"pattern": STR, "path": STR}, ["pattern"]),
     tool("grep", "Search file contents with a regular expression. Returns file:line: text.",
          {"pattern": STR, "path": STR, "glob": STR, "ignore_case": {"type": "boolean"}}, ["pattern"]),
-    tool("bash", "Run a bash command in the working directory. Returns stdout and stderr. "
+    tool("bash", "Run a bash command. Returns stdout and stderr. The directory is kept: after a cd, the next "
+         "commands and all relative paths start there. "
          "Default timeout 120 s, max 600 s. Do not start interactive programs.",
          {"command": STR, "timeout": INT}, ["command"]),
 ]
 BUILTIN_NAMES = {t["function"]["name"] for t in BUILTIN_TOOLS}
 
 
+class Shell:
+    dir = None      # where the last bash command ended, or None for the start directory
+
+
+def workdir():
+    """Directory for bash and for relative paths. It is never outside the start directory."""
+    return Shell.dir if Shell.dir and Shell.dir.is_dir() else Path.cwd()
+
+
 def resolve(path):
     p = Path(os.path.expanduser(str(path)))
-    return p if p.is_absolute() else Path.cwd() / p
+    return p if p.is_absolute() else workdir() / p
 
 
 def inside_cwd(path):
@@ -653,7 +663,7 @@ def walk_files(base, stats):
 
 def scan_note(stats):
     if stats.get("unreadable"):
-        return "\n... some files could not be read"
+        return "\n... all other files were searched, but not: " + stats["unreadable"][:500]
     return "\n... stopped after %d files; use a narrower path" % SCAN_MAX if stats.get("stopped") else ""
 
 
@@ -665,8 +675,9 @@ def glob_match(rel, pattern):
 
 
 def short(path):
+    """Path as the model must write it: relative to workdir()."""
     try:
-        return os.path.relpath(path)
+        return os.path.relpath(path, workdir())
     except ValueError:
         return str(path)
 
@@ -761,23 +772,23 @@ def t_grep(a):
     rg = shutil.which("rg")
     lines, stats = [], {"scanned": 0}
     if rg:
-        cmd = [rg, "-n", "--no-heading", "--color=never", "--no-messages", "--max-columns=300",
-               "-e", a["pattern"]]
+        cmd = [rg, "-n", "--no-heading", "--color=never", "--max-columns=300", "-e", a["pattern"]]
         if a.get("ignore_case"):
             cmd.append("-i")
         if a.get("glob"):
             cmd += ["-g", a["glob"]]
         for d in sorted(SKIP_DIRS):
             cmd += ["-g", "!" + d]
-        # No path for the cwd, so rg prints relative paths like the fallback.
-        where = [] if base.resolve() == Path.cwd().resolve() else ["--", short(base)]
+        # No path for the workdir, so rg prints relative paths like the fallback.
+        where = [] if base.resolve() == workdir().resolve() else ["--", short(base)]
         # stdin must not be a pipe: without a path, rg would search it and not the files.
         res = subprocess.run(cmd + where, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                             timeout=60, errors="replace")
+                             timeout=60, errors="replace", cwd=workdir())
         if res.returncode > 1:
-            if res.stderr.strip():
+            errors = res.stderr.strip().splitlines()
+            if not all(e.endswith(")") and "(os error " in e for e in errors):
                 raise ToolError(res.stderr.strip()[:500])
-            stats["unreadable"] = True
+            stats["unreadable"] = "; ".join(e.removeprefix("rg: ") for e in errors[:3])
         lines = res.stdout.splitlines()
     else:
         try:
@@ -809,11 +820,27 @@ def tool_env():
     return {k: v for k, v in os.environ.items() if k not in SECRET_ENV}
 
 
+# Runs the command ($2) and writes the directory where it ended to a file ($1).
+BASH_WRAPPER = """__p=$1 __c=$2; shift 2; trap 'pwd -P >"$__p"' EXIT; eval "$__c\""""
+
+
+def move_shell(end):
+    """Keep the directory of the last command. Returns a note for the model."""
+    if not end or Path(end) == workdir():
+        return ""
+    if not inside_cwd(Path(end)):
+        Shell.dir = None
+        return ", directory is %s again: %s is outside of it" % (Path.cwd(), end)
+    Shell.dir = Path(end)
+    return ", directory is now %s" % end
+
+
 def t_bash(a):
     timeout = min(max(int(a.get("timeout") or 120), 1), 600)
-    with tempfile.TemporaryFile() as log:
-        proc = subprocess.Popen(["bash", "-c", a["command"]], stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True, env=tool_env())
+    with tempfile.TemporaryFile() as log, tempfile.NamedTemporaryFile() as end:
+        proc = subprocess.Popen(["bash", "-c", BASH_WRAPPER, "bash", end.name, a["command"]],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=tool_env(), cwd=workdir())
         status = None
         try:
             proc.wait(timeout=timeout)
@@ -835,8 +862,9 @@ def t_bash(a):
             data = head + b"\n... [%d bytes cut] ...\n" % (size - 2 * half) + log.read()
         else:
             data = log.read()
+        moved = move_shell(os.fsdecode(end.read()).removesuffix("\n"))
     text = data.decode("utf-8", "replace").rstrip()
-    status = status or "exit %d" % proc.returncode
+    status = (status or "exit %d" % proc.returncode) + moved
     nlines = text.count("\n") + 1 if text else 0
     return "%s\n[%s]" % (text, status) if text else "[%s, no output]" % status, \
         "%s · %d lines" % (status, nlines)
@@ -938,13 +966,14 @@ class Perms:
 def show_path(value):
     """Real target of a path, on one line: relative inside the working directory."""
     p = resolve(value).resolve()
-    return (short(p) if inside_cwd(p) else str(p)).replace("\n", "\\n")
+    return (os.path.relpath(p) if inside_cwd(p) else str(p)).replace("\n", "\\n")
 
 
 def describe(name, a):
     """What the user sees before they allow a call: never hide a part of it."""
     if name == "bash" and isinstance(a.get("command"), str):
-        return clean(a["command"].strip()).replace("\n", "\n    ")
+        where = "" if workdir() == Path.cwd() else "\n(in %s)" % show_path(".")
+        return clean(a["command"].strip() + where).replace("\n", "\n    ")
     for k in ("pattern", "path"):
         if name in BUILTIN_NAMES and isinstance(a.get(k), str):
             v = a[k].strip().replace("\n", "\\n")
@@ -954,6 +983,33 @@ def describe(name, a):
                 v += "  in " + show_path(a["path"])
             return clean(v)
     return clean(json.dumps(a, ensure_ascii=False))
+
+
+def rule_files(start, top=None):
+    """AGENTS.md files from the git root (or top) down to start."""
+    found = []
+    for d in (start, *start.parents):
+        found.append(d / "AGENTS.md")
+        if d == top or (d / ".git").exists():
+            break
+    else:
+        found = found[:1]   # not in a git repo: only the start directory
+    return [f for f in reversed(found) if f.is_file()]
+
+
+def git_status():
+    """Branch and changed files, for the prompt."""
+    try:
+        res = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
+                              "--short", "--branch"], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, errors="replace", timeout=3, env=tool_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    if res.returncode:
+        return "no"
+    lines = res.stdout.splitlines()
+    more = ["... %d more files" % (len(lines) - 21)] if len(lines) > 21 else []
+    return "yes. Status at the start of the session:\n  " + "\n  ".join(lines[:21] + more)
 
 
 class Agent:
@@ -969,14 +1025,18 @@ class Agent:
         self.images = []  # data URLs for the next user message
         self.sid = datetime.now().strftime("%Y%m%d-%H%M%S-") + os.urandom(2).hex()
         self.created = time.time()
+        Shell.dir = None
+        self.rules = set()  # AGENTS.md files that the model has
         self.messages = [{"role": "system", "content": self.system_prompt()}]
 
     def system_prompt(self):
         cwd = os.getcwd()
         parts = [BASE_PROMPT, "Environment:\n- Working directory: %s\n- Date: %s\n- Git repo: %s" % (
-            cwd, datetime.now().strftime("%Y-%m-%d"), "yes" if Path(".git").exists() else "no")]
-        for title, f in (("User instructions", CONFIG_DIR / "system.md"),
-                         ("Project instructions (AGENTS.md)", Path(cwd) / "AGENTS.md")):
+            cwd, datetime.now().strftime("%Y-%m-%d"), git_status())]
+        rules = rule_files(Path(cwd))
+        self.rules.update(rules)
+        for title, f in [("User instructions", CONFIG_DIR / "system.md")] + [
+                ("Project instructions (%s)" % os.path.relpath(f), f) for f in rules]:
             try:
                 text = f.read_text(encoding="utf-8", errors="replace").strip()[:32000]
             except OSError:
@@ -991,7 +1051,7 @@ class Agent:
         title = text_of(next((m["content"] for m in self.messages if m["role"] == "user"), ""))
         obj = {"id": self.sid, "cwd": os.getcwd(), "model": self.api.model, "created": self.created,
                "updated": time.time(), "title": title.strip().splitlines()[0][:80] if title.strip() else "",
-               "messages": self.messages[1:]}
+               "dir": str(workdir()), "messages": self.messages[1:]}
         SESSION_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         path = SESSION_DIR / (self.sid + ".json")
         tmp = path.with_suffix(".tmp")
@@ -1021,6 +1081,8 @@ class Agent:
         self.new_session()
         self.sid, self.created = obj["id"], obj.get("created", time.time())
         self.messages += obj["messages"]
+        end = Path(obj.get("dir") or os.getcwd())
+        Shell.dir = end if inside_cwd(end) else None
 
     # ---- turn
     def tool_specs(self):
@@ -1100,6 +1162,28 @@ class Agent:
                                               "content": "cancelled"})
                 return
 
+    def new_rules(self, name, a):
+        """AGENTS.md of a project that this call entered, as text for the model."""
+        if name == "bash":
+            d = workdir()
+        elif name in BUILTIN_NAMES and a.get("path"):
+            d = resolve(a["path"]).resolve()
+            d = d if d.is_dir() else d.parent
+        else:
+            return ""
+        text = ""
+        for f in rule_files(d, Path.cwd()) if inside_cwd(d) else []:
+            if f in self.rules or not inside_cwd(f):
+                continue
+            self.rules.add(f)
+            try:
+                body = f.read_text(encoding="utf-8", errors="replace").strip()[:32000]
+            except OSError:
+                continue
+            out("  " + paint("2", "⎿ also read " + clean(show_path(f))))
+            text += "\n\nProject instructions for files in %s (AGENTS.md). Follow them:\n%s" % (f.parent, body)
+        return text
+
     def run_tool(self, call):
         """Returns (result text, denied)."""
         name = call["function"]["name"]
@@ -1141,7 +1225,7 @@ class Agent:
         out("  " + paint("2", "⎿ " + clean(note)))
         if len(result) > TOOL_OUTPUT_MAX:
             result = result[:TOOL_OUTPUT_MAX] + "\n... [cut at %d characters]" % TOOL_OUTPUT_MAX
-        return result, False
+        return result + self.new_rules(name, a), False
 
 
 # ---------------------------------------------------------------- REPL

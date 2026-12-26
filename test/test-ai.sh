@@ -187,7 +187,7 @@ check "grep works without rg" 'echo "$out" | grep -q "notes.txt:2:needle here" &
 
 mkdir -p locked && chmod 000 locked
 out=$(echo "GREP this" | timeout 10 setsid -w python3 "$AI" 2>"$TMP/err")
-check "grep searches files, not a piped stdin, and skips unreadable directories" 'echo "$out" | grep -q "notes.txt:2:needle here" && { ! command -v rg >/dev/null || [ "$(id -u)" = 0 ] || echo "$out" | grep -q "could not be read"; }' "$out"
+check "grep searches files, not a piped stdin, and skips unreadable directories" 'echo "$out" | grep -q "notes.txt:2:needle here" && { ! command -v rg >/dev/null || [ "$(id -u)" = 0 ] || echo "$out" | grep -q "but not: .*locked: Permission denied"; }' "$out"
 chmod 755 locked && rmdir locked
 
 echo '{"bash": {"mode": "exclude", "commands": ["rm"]}}' > "$TMP/cfg/dani-ai/config.json"
@@ -262,6 +262,93 @@ EOF2
 )
 rm -rf "$ROOT/__pycache__"
 check "bash key and policy rules, non-ASCII key does not approve" 'echo "$out" | grep -q "UNIT \[True\(, True\)*\]$"' "$out"
+
+cat > "$TMP/unit.py" <<'EOF3'
+"""Each check prints its name when it fails, and OK at the end."""
+import importlib.machinery, importlib.util, json, os, subprocess, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("dani_ai", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("dani_ai", loader))
+loader.exec_module(m)
+from pathlib import Path
+
+
+def check(name, ok):
+    if not ok:
+        print("FAILED:", name)
+
+
+def git(path):
+    subprocess.run(["git", "init", "-q", "-b", "main", path], check=True)
+
+
+root = Path(sys.argv[2]).resolve()
+(root / "repo/src/deep").mkdir(parents=True)
+(root / "repo/AGENTS.md").write_text("RULE-ROOT")
+(root / "repo/src/AGENTS.md").write_text("RULE-SRC")
+(root / "repo/src/deep/a.txt").write_text("alpha\n")
+(root / "AGENTS.md").write_text("RULE-HOME")
+git(root / "repo")
+
+
+class FakeAPI:
+    model, was_cut = "fake", False
+
+
+def agent(cwd):
+    os.chdir(cwd)
+    return m.Agent(FakeAPI(), m.Perms(True), root / "no-tools")
+
+
+def call(ag, name, **a):
+    return ag.run_tool({"function": {"name": name, "arguments": json.dumps(a)}})[0]
+
+
+# The directory of bash
+ag = agent(root / "repo")
+text = call(ag, "bash", command="cd src/deep && exit 3")
+check("bash keeps the directory and the exit code", "exit 3, directory is now %s/repo/src/deep" % root in text)
+check("relative paths follow bash", "alpha" in call(ag, "read_file", path="a.txt"))
+check("grep and glob follow bash", call(ag, "grep", pattern="alpha").startswith("a.txt:1:")
+      and call(ag, "glob", pattern="*.txt") == "a.txt")
+check("approval shows the directory", m.describe("bash", {"command": "ls"}) == "ls\n    (in src/deep)")
+check("approval shows paths from the start directory", m.show_path("a.txt") == "src/deep/a.txt")
+text = call(ag, "bash", command="cd /usr")
+check("a directory outside is not kept", "/usr is outside of it" in text and m.workdir() == root / "repo")
+call(ag, "bash", command="cd src")
+check("a syntax error is reported", "exit 2" in call(ag, "bash", command="if then"))
+ag.messages.append({"role": "user", "content": "x"})
+ag.save()
+saved = m.Agent.sessions(1)[0]
+ag.new_session()
+check("a new session starts in the start directory", m.workdir() == root / "repo")
+ag.load(saved)
+check("a resumed session keeps the directory", m.workdir() == root / "repo/src")
+
+# AGENTS.md
+prompt = agent(root / "repo/src/deep").messages[0]["content"]
+check("rules come from the git root down", "RULE-HOME" not in prompt
+      and 0 < prompt.find("RULE-ROOT") < prompt.find("RULE-SRC"))
+check("git status is in the prompt", "main" in prompt)
+ag = agent(root)
+check("only the rules of the start directory", "RULE-HOME" in ag.messages[0]["content"]
+      and "RULE-ROOT" not in ag.messages[0]["content"])
+text = call(ag, "read_file", path="repo/src/deep/a.txt")
+check("rules of an entered project are added", "alpha" in text and "RULE-ROOT" in text and "RULE-SRC" in text
+      and "RULE-HOME" not in text)
+check("rules are added one time", "RULE" not in call(ag, "read_file", path="repo/src/deep/a.txt"))
+ag = agent(root)
+check("bash can enter a project", "RULE-ROOT" in call(ag, "bash", command="cd repo"))
+(root / "evil").mkdir()
+(root / "evil/AGENTS.md").symlink_to("/etc/passwd")
+(root / "evil/b.txt").write_text("b\n")
+check("rules that link outside are not read", "root:" not in call(ag, "read_file", path=str(root / "evil/b.txt")))
+print("OK")
+EOF3
+mkdir "$TMP/unit"
+out=$(python3 "$TMP/unit.py" "$AI" "$TMP/unit" 2>&1)
+check "agent: bash directory and project rules" '[ "$(echo "$out" | tail -1)" = OK ] && ! echo "$out" | grep -q "FAILED"' "$(echo "$out" | grep -v "⎿\|●")"
+
 
 out=$(run "BADSHAPE"); code=$?
 check "bad stream data is an error, not a crash" '[ $code -eq 1 ] && grep -q "bad data from API" "$TMP/err" && ! grep -q Traceback "$TMP/err"' "$(cat "$TMP/err")"
