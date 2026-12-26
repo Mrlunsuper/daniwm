@@ -185,6 +185,11 @@ for b in python3 setsid; do ln -sf "$(command -v $b)" "$TMP/bin/$b"; done
 out=$(PATH="$TMP/bin" run "GREP it")
 check "grep works without rg" 'echo "$out" | grep -q "notes.txt:2:needle here" && echo "$out" | grep -q "sub/deep.txt:1:needle deep" && ! echo "$out" | grep -q skip.txt' "$out"
 
+mkdir -p locked && chmod 000 locked
+out=$(echo "GREP this" | timeout 10 setsid -w python3 "$AI" 2>"$TMP/err")
+check "grep searches files, not a piped stdin, and skips unreadable directories" 'echo "$out" | grep -q "notes.txt:2:needle here" && { ! command -v rg >/dev/null || [ "$(id -u)" = 0 ] || echo "$out" | grep -q "could not be read"; }' "$out"
+chmod 755 locked && rmdir locked
+
 echo '{"bash": {"mode": "exclude", "commands": ["rm"]}}' > "$TMP/cfg/dani-ai/config.json"
 out=$(run "LSBASH")
 check "exclude policy runs other commands without asking" 'echo "$out" | grep -q "TOOL_RESULT: notes.txt"' "$out"

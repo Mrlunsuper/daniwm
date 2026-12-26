@@ -652,6 +652,8 @@ def walk_files(base, stats):
 
 
 def scan_note(stats):
+    if stats.get("unreadable"):
+        return "\n... some files could not be read"
     return "\n... stopped after %d files; use a narrower path" % SCAN_MAX if stats.get("stopped") else ""
 
 
@@ -759,7 +761,8 @@ def t_grep(a):
     rg = shutil.which("rg")
     lines, stats = [], {"scanned": 0}
     if rg:
-        cmd = [rg, "-n", "--no-heading", "--color=never", "--max-columns=300", "-e", a["pattern"]]
+        cmd = [rg, "-n", "--no-heading", "--color=never", "--no-messages", "--max-columns=300",
+               "-e", a["pattern"]]
         if a.get("ignore_case"):
             cmd.append("-i")
         if a.get("glob"):
@@ -768,10 +771,13 @@ def t_grep(a):
             cmd += ["-g", "!" + d]
         # No path for the cwd, so rg prints relative paths like the fallback.
         where = [] if base.resolve() == Path.cwd().resolve() else ["--", short(base)]
-        res = subprocess.run(cmd + where, capture_output=True, text=True, timeout=60,
-                             errors="replace")
+        # stdin must not be a pipe: without a path, rg would search it and not the files.
+        res = subprocess.run(cmd + where, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=60, errors="replace")
         if res.returncode > 1:
-            raise ToolError(res.stderr.strip()[:500])
+            if res.stderr.strip():
+                raise ToolError(res.stderr.strip()[:500])
+            stats["unreadable"] = True
         lines = res.stdout.splitlines()
     else:
         try:
