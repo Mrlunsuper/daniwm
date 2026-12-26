@@ -41,6 +41,7 @@ READ_MAX = 10 * 1024 * 1024  # bytes read_file and edits may load
 SCAN_MAX = 50000          # files one glob/grep may scan
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".cache"}
 SECRET_ENV = ("DANI_AI_API_KEY",)
+CUT_NOTE = "(reply cut by the token limit)"
 IMAGE_TAG = "[image]"       # Ctrl+V types this; Enter attaches the clipboard image
 IMAGE_MAX = 20 * 1024 * 1024
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
@@ -244,6 +245,10 @@ class Markdown:
             self.gap += " " if ch == " " else "    "
             return
         width = char_width(ch)
+        if not width and not self.word_width and not self.gap:
+            sys.stdout.write(self.word + ch)    # a mark belongs to the written character
+            self.word = ""
+            return
         if width == 2 and self.word_width:
             self._flush()       # a line can break before and after a wide character
         self.word += ch
@@ -254,7 +259,7 @@ class Markdown:
     def _flush(self):
         cols = shutil.get_terminal_size().columns
         indent = self.indent if self.indent < cols // 2 else 0
-        if self.word_width and (self.col > indent or self.gap) \
+        if self.word_width and (self.col > indent or self.gap and self.col) \
                 and self.col + len(self.gap) + self.word_width > cols:
             sys.stdout.write("\n" + " " * indent)
             self.col, self.gap = indent, ""
@@ -462,6 +467,7 @@ class API:
         self.key = key
         self.model = model
         self.extra = extra
+        self.was_cut = False    # the last reply reached the token limit
 
     def open(self, method, path, body=None):
         data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -505,6 +511,7 @@ class API:
         if tools:
             body["tools"] = tools
         text, calls, finish, done = [], {}, None, False
+        self.was_cut = False
         with self.open("POST", "/chat/completions", body) as r:
             if "text/event-stream" not in r.headers.get("Content-Type", ""):
                 return self._plain(r, on_text)
@@ -534,8 +541,7 @@ class API:
                 raise AIError("bad data from API: %s" % e)
         if not done and finish is None:
             raise AIError("stream ended early")
-        if finish == "length":
-            warn("(reply cut by the token limit)")
+        self.was_cut = finish == "length"
         return self._message("".join(text), [calls[i] for i in sorted(calls)])
 
     @staticmethod
@@ -700,7 +706,7 @@ def prepare_change(name, a):
     for k in keys:
         if not isinstance(a.get(k), str):
             raise ToolError("%s must be a string" % k)
-    p = resolve(a["path"])
+    p = resolve(a["path"]).resolve()    # the real target, as shown to the user
     old = read_text(p) if p.exists() else None
     if name == "write_file":
         return p, old, a["content"]
@@ -924,20 +930,20 @@ class Perms:
 # ---------------------------------------------------------------- agent
 
 def show_path(value):
-    """Path for display: relative inside the working directory."""
-    p = resolve(value)
-    return short(p) if inside_cwd(p) else str(value)
+    """Real target of a path, on one line: relative inside the working directory."""
+    p = resolve(value).resolve()
+    return (short(p) if inside_cwd(p) else str(p)).replace("\n", "\\n")
 
 
 def describe(name, a):
-    """What the user sees before they allow a call: never hide a part of a command."""
+    """What the user sees before they allow a call: never hide a part of it."""
     if name == "bash" and isinstance(a.get("command"), str):
         return clean(a["command"].strip()).replace("\n", "\n    ")
     for k in ("pattern", "path"):
         if name in BUILTIN_NAMES and isinstance(a.get(k), str):
-            v = a[k].strip().splitlines()[0] if a[k].strip() else ""
+            v = a[k].strip().replace("\n", "\\n")
             if k == "path":
-                v = show_path(v)
+                v = show_path(a[k])
             elif a.get("path") and isinstance(a["path"], str):
                 v += "  in " + show_path(a["path"])
             return clean(v)
@@ -1071,6 +1077,8 @@ class Agent:
         finally:
             spinner.stop()
             md.end()
+        if self.api.was_cut:
+            warn(CUT_NOTE)
         self.messages.append(msg)
         return msg
 
@@ -1347,6 +1355,8 @@ def run_translate(api, args):
         warn(str(e))
         return 1
     out(clean(msg.get("content") or "").strip())
+    if api.was_cut:
+        warn(CUT_NOTE)
     return 0
 
 

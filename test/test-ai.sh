@@ -294,7 +294,7 @@ run "HELLO" >/dev/null
 check "AGENTS.md goes into the system prompt" 'grep -q "PROJECT-RULE-XYZ" "$TMP/last.json"'
 
 out=$(python3 - "$AI" <<'EOF'
-import importlib.machinery, importlib.util, io, sys
+import importlib.machinery, importlib.util, io, os, sys
 loader = importlib.machinery.SourceFileLoader("dani_ai", sys.argv[1])
 spec = importlib.util.spec_from_loader("dani_ai", loader)
 m = importlib.util.module_from_spec(spec)
@@ -306,13 +306,39 @@ md = m.Markdown()
 for chunk in ["# Ti", "tle\nsome *", "*bold** and `co", "de`\n``", "`py\nx = 1\n```\n- item\x1b[31m"]:
     md.feed(chunk)
 md.end()
+first = buf.getvalue()
+
+def render(text):
+    sys.stdout = io.StringIO()
+    md = m.Markdown()
+    for ch in text:
+        md.feed(ch)
+    md.end()
+    return sys.stdout.getvalue()
+
+os.environ["COLUMNS"] = "20"
+wrapped = render("aaaa bbbb cccc dddd eeee")
+item = render("- aaaa bbbb cccc dddd")
+mark = render("\u2b50\ufe0f x")
+cmd = "echo a\n" + "z" * 300
+shown = m.describe("bash", {"command": cmd})
+path = m.describe("write_file", {"path": "notes.txt\n/../src/main.py", "content": ""})
 sys.stdout = sys.__stdout__
-print(repr(buf.getvalue()))
+print(repr(first))
+print("WRAP" if wrapped == "aaaa bbbb cccc dddd\neeee\n" else repr(wrapped))
+print("ITEM" if item == "\u2022 aaaa bbbb cccc\n  dddd\n" else repr(item))
+print("MARK" if mark == "\u2b50\ufe0f x\n" else repr(mark))
+print("CMD" if "echo a" in shown and "z" * 300 in shown else repr(shown))
+print("PATH" if path == "src/main.py" else repr(path))
 EOF
 )
 rm -rf "$ROOT/__pycache__"
 check "markdown: bold, code, fence, bullet, no escapes" \
     'echo "$out" | grep -q "1;35mTitle" && echo "$out" | grep -q "0;1mbold" && echo "$out" | grep -q "33mcode" && echo "$out" | grep -q "─── py" && echo "$out" | grep -q "• item" && ! echo "$out" | grep -q "\*\*" && ! echo "$out" | grep -q "x1b\\[31m"' "$out"
+
+check "markdown: wraps between words, list items keep the indent" 'echo "$out" | grep -qx WRAP && echo "$out" | grep -qx ITEM' "$out"
+check "markdown: a mark stays with its character" 'echo "$out" | grep -qx MARK' "$out"
+check "approval shows the full command and the real path" 'echo "$out" | grep -qx CMD && echo "$out" | grep -qx PATH' "$out"
 
 n=$(ls "$TMP/state/dani-ai/sessions" | wc -l)
 out=$(run --translate "hello")
