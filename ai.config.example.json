@@ -2,6 +2,7 @@
   "api_key": "sk-...",
   "base": "https://api.deepseek.com/v1",
   "model": "deepseek-chat",
+  "context": 128000,
   "bash": {
     "mode": "exclude",
     "commands": [
