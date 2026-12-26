@@ -583,7 +583,7 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
   dani-ai doc moi `AGENTS.md` tu goc repo den thu muc lam viec. Khi agent vao
   mot du an khac o ben duoi thu muc lam viec, `AGENTS.md` cua du an do duoc
   doc luc ay (hien dong `also read ...`).
-- Prompt cung co nhanh git va danh sach file da doi luc bat dau phien.
+- Prompt cung co ten nhanh git luc bat dau phien.
 - File cu `~/.config/daniwm/ai.*` khong con duoc doc. Ban co the xoa tay.
 
 ### Trong REPL
@@ -622,7 +622,8 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 | custom tool | Chi khi manifest co `"confirm": true` |
 
 - Phim tra loi: `y` dong y, `n` tu choi, `a` luon dong y trong phien nay.
-  Voi `bash`, `a` ap dung cho lenh dau tien (vi du moi lenh `make ...`).
+  Voi `bash`, `a` ap dung cho lenh dau tien (vi du moi lenh `make ...`), va chi
+  trong thu muc hien tai cua `bash`. Sau `cd`, dani-ai hoi lai.
   Lenh co `;`, `&`, `|`, `$`, `>`... chi duoc nho dung nguyen lenh do.
 - Tu choi mot tool se dung luot, de ban noi cho agent biet phai lam gi.
 - `/auto` bat/tat tu dong dong y. Ghi file ngoai thu muc lam viec van hoi.
@@ -648,7 +649,8 @@ Danh sach lenh `bash` (tuy chon) trong `config.json`:
   o dia, quyen, process, git push/reset, cai package, mang).
 - `grep` dung `rg` neu co (nhanh, theo `.gitignore`), khong thi dung Python.
 - `bash` nho thu muc: sau `cd src`, cac lenh va duong dan tuong doi tiep theo
-  bat dau tu `src`. `cd` ra ngoai thu muc lam viec khong duoc nho.
+  bat dau tu `src` (dong lenh hien `[in src]`). `cd` ra ngoai thu muc lam viec
+  khong duoc nho. Custom tool luon chay o thu muc lam viec.
 - `bash`: timeout 120 s (toi da 600 s), output dai bi cat giua.
   Khi het gio hoac Ctrl+C, ca process group bi kill.
 
@@ -690,7 +692,7 @@ Tool mau (`make install-user` copy vao `~/.config/dani-ai/tools/`):
 - Loi 429/500/502/503/504 duoc thu lai toi da 2 lan.
 - Test: `make check-ai` (mock server, khong can key that).
 - Do chat luong: `./test/eval-ai.py --runs 3` cho model that lam 8 bai nho trong
-  sandbox `bwrap` va cham diem. Lenh nay dung API key cua ban va ton token.
+  sandbox `bwrap` (khong mang, khong thay `/home`) va cham diem. Lenh nay dung API key cua ban va ton token.
   `--ai FILE` do mot ban dani-ai khac, de so sanh truoc va sau khi sua.
 
 ## Verify (headless, works from Wayland)

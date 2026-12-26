@@ -196,8 +196,6 @@ check "exclude policy runs other commands without asking" 'echo "$out" | grep -q
 echo '{"bash": {"mode": "include", "commands": ["make"]}}' > "$TMP/cfg/dani-ai/config.json"
 out=$(run "LSBASH")
 check "include policy asks for unlisted commands" 'echo "$out" | grep -q "no terminal" && ! echo "$out" | grep -q TOOL_RESULT' "$out"
-echo '{"bash": {"mode": "maybe", "commands": []}}' > "$TMP/cfg/dani-ai/config.json"
-out=$(run "LSBASH"); code=$?
 echo '{"context": "big"}' > "$TMP/cfg/dani-ai/config.json"
 check "bad context size is a config error" '! run "hi" >/dev/null && grep -q "config \"context\" must be" "$TMP/err"' "$(cat "$TMP/err")"
 echo '{"bash": {"mode": "maybe", "commands": []}}' > "$TMP/cfg/dani-ai/config.json"
@@ -297,7 +295,8 @@ git(root / "repo")
 
 class FakeAPI:
     """Answers summaries, and refuses requests over real_limit characters."""
-    model, was_cut, sent, context, real_limit, summary = "fake", False, 0, 10000, 10 ** 9, "SUMMARY"
+    model, was_cut, sent, real_limit, summary = "fake", False, 0, 10 ** 9, "SUMMARY"
+    context = full_context = 10000
     error = "API error 400: maximum context length is 1 tokens"
 
     def __init__(self):
@@ -305,10 +304,10 @@ class FakeAPI:
 
     def chat(self, messages, tools, on_text):
         self.seen.append(messages)
-        if messages[0]["content"].startswith("You summarize"):
-            return {"role": "assistant", "content": self.summary}
         if len(json.dumps(messages)) > self.real_limit:
             raise m.AIError(self.error)
+        if messages[0]["content"].startswith("You summarize"):
+            return {"role": "assistant", "content": self.summary}
         return {"role": "assistant", "content": "done"}
 
 
@@ -328,10 +327,24 @@ check("bash keeps the directory and the exit code", "exit 3, directory is now %s
 check("relative paths follow bash", "alpha" in call(ag, "read_file", path="a.txt"))
 check("grep and glob follow bash", call(ag, "grep", pattern="alpha").startswith("a.txt:1:")
       and call(ag, "glob", pattern="*.txt") == "a.txt")
-check("approval shows the directory", m.describe("bash", {"command": "ls"}) == "ls\n    (in src/deep)")
+printed, real_out = [], m.out
+m.out = lambda text="", end="\n": printed.append(text)
+call(ag, "bash", command="true")
+m.out = real_out
+check("approval shows the directory before the command", printed[0] == "● bash [in src/deep] true")
 check("approval shows paths from the start directory", m.show_path("a.txt") == "src/deep/a.txt")
 text = call(ag, "bash", command="cd /usr")
 check("a directory outside is not kept", "/usr is outside of it" in text and m.workdir() == root / "repo")
+call(ag, "bash", command="mkdir gone; cd gone")
+check("a removed directory is reported", "was removed" in call(ag, "bash", command="rm -r ../gone")
+      and m.workdir() == root / "repo")
+perms, keys = m.Perms(False), ["a", "n"]
+real_key, m.read_key = m.read_key, lambda *a: keys.pop(0)
+first = perms.allow("bash", {"command": "make x"}) and perms.allow("bash", {"command": "make x"})
+call(ag, "bash", command="cd src")
+check("always is for one directory", first and not perms.allow("bash", {"command": "make x"}) and not keys)
+m.read_key = real_key
+call(ag, "bash", command="cd ..")
 call(ag, "bash", command="cd src")
 check("a syntax error is reported", "exit 2" in call(ag, "bash", command="if then"))
 ag.messages.append({"role": "user", "content": "x"})
@@ -346,7 +359,24 @@ check("a resumed session keeps the directory", m.workdir() == root / "repo/src")
 prompt = agent(root / "repo/src/deep").messages[0]["content"]
 check("rules come from the git root down", "RULE-HOME" not in prompt
       and 0 < prompt.find("RULE-ROOT") < prompt.find("RULE-SRC"))
-check("git status is in the prompt", "main" in prompt)
+check("the git branch is in the prompt", "yes, branch main" in prompt)
+git(root / "filter")
+(root / "filter/.gitattributes").write_text("*.txt filter=x\n")
+(root / "filter/a.txt").write_text("a\n")
+subprocess.run(["git", "add", "."], cwd=root / "filter", check=True)
+subprocess.run(["git", "config", "filter.x.clean", "touch %s/ran; cat" % root], cwd=root / "filter", check=True)
+os.utime(root / "filter/a.txt", (1, 1))
+agent(root / "filter")
+check("the start runs no command from the repo config", not (root / "ran").exists())
+ag = agent(root)
+(root / "locked").mkdir()
+(root / "locked").chmod(0)
+check("an unreadable directory gives a result", call(ag, "glob", pattern="*", path="locked") == "no files found"
+      or os.getuid() == 0)
+check("grep reports an unreadable or missing path", "cannot read" in call(ag, "grep", pattern="x", path="locked")
+      or os.getuid() == 0)
+check("grep reports a missing path", "no such path" in call(ag, "grep", pattern="x", path="nope"))
+(root / "locked").chmod(0o700)
 ag = agent(root)
 check("only the rules of the start directory", "RULE-HOME" in ag.messages[0]["content"]
       and "RULE-ROOT" not in ag.messages[0]["content"])
@@ -393,6 +423,7 @@ check("old messages become a summary", len(ag.api.seen) == 2 and "SUMMARY" in vi
       and "REQUEST" in view[1]["content"] and "RESULT13" in view[-1]["content"] and valid(view)
       and ag.tokens(view) < 5000)
 check("the summary sees the full old output", "RESULT0 " + "x" * 2000 in ag.api.seen[0][1]["content"])
+check("the summary has the bash directory", "bash directory is %s" % (root / "repo") in view[1]["content"])
 check("the full history stays", len(ag.messages) == 1 + 1 + 28 + 1)
 for i in range(20):
     ag.messages.append({"role": "assistant", "content": "y" * 2000})
@@ -416,6 +447,27 @@ fill(ag, 20, 2000)
 ag.reply()
 check("a smaller real context is found from the API error", ag.messages[-1]["content"] == "done"
       and ag.api.context < 20000)
+ag.new_session()
+check("a new session uses the configured context again", ag.api.context == ag.api.full_context)
+ag = agent(root / "repo")
+ag.api.context, ag.api.real_limit = 100000, 12000
+fill(ag, 60, 3000)
+ag.reply()
+check("a summary that is too long is tried with less text", ag.messages[-1]["content"] == "done")
+ag = agent(root / "repo")
+fill(ag, 0, 0, "start " + "z" * 60000 + " end")
+ag.reply()
+check("a long new message is sent complete", len(ag.api.seen) == 1 and ag.api.seen[0][-1]["content"].endswith(" end"))
+ag = agent(root / "repo")
+image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+fill(ag, 20, 2000, [{"type": "text", "text": "REQUEST"}, image])
+ag.reply()
+check("the image of the request stays", image in ag.api.seen[-1][1]["content"] and len(ag.view()) < 20)
+ag = agent(root / "repo")
+ag.messages[0]["content"] = "s" * 30000
+fill(ag, 3, 10)
+ag.reply()
+check("no summary when the instructions fill the context", len(ag.api.seen) == 1 and ag.start == 1)
 ag = agent(root / "repo")
 ag.api.real_limit = 10
 fill(ag, 1, 10)

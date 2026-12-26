@@ -42,6 +42,7 @@ SCAN_MAX = 50000          # files one glob/grep may scan
 CONTEXT = 128000            # tokens of the model context; "context" in config.json changes it
 FULL = 0.8                  # summarize old messages above this part of the context
 RECENT = 0.25               # the newest messages in this part always stay complete
+REQUEST_MAX = 8000          # characters of the last request that stay next to a summary
 IMAGE_CHARS = 5000          # rough size of an image, counted as text
 OVERFLOW = re.compile(r"context.{0,20}(length|window|limit|size)|maximum context|too many (input )?tokens"
                       r"|(prompt|input|request) is too long", re.I)
@@ -477,13 +478,18 @@ def error_text(err):
     return "API error %d: %s" % (err.code, clean(message)[:500] or err.reason)
 
 
+def too_long(err):
+    """True when the request was larger than the context. 429 is a rate limit, also with "too many tokens"."""
+    return "API error 429" not in str(err) and bool(OVERFLOW.search(str(err)))
+
+
 class API:
     def __init__(self, base, key, model, extra, context=CONTEXT):
         self.base = base.rstrip("/")
         self.key = key
         self.model = model
         self.extra = extra
-        self.context = context
+        self.context = self.full_context = context  # context can become smaller after an API error
         self.was_cut = False    # the last reply reached the token limit
         self.sent = 0           # input tokens of the last request, if the API tells
 
@@ -643,7 +649,7 @@ BUILTIN_TOOLS = [
     tool("grep", "Search file contents with a regular expression. Returns file:line: text.",
          {"pattern": STR, "path": STR, "glob": STR, "ignore_case": {"type": "boolean"}}, ["pattern"]),
     tool("bash", "Run a bash command. Returns stdout and stderr. The directory is kept: after a cd, the next "
-         "commands and all relative paths start there. "
+         "commands and the relative paths of the file tools start there. "
          "Default timeout 120 s, max 600 s. Do not start interactive programs.",
          {"command": STR, "timeout": INT}, ["command"]),
 ]
@@ -656,7 +662,7 @@ class Shell:
 
 def workdir():
     """Directory for bash and for relative paths. It is never outside the start directory."""
-    return Shell.dir if Shell.dir and Shell.dir.is_dir() else Path.cwd()
+    return Shell.dir if Shell.dir and os.path.isdir(Shell.dir) else Path.cwd()
 
 
 def resolve(path):
@@ -795,6 +801,8 @@ def t_glob(a):
 
 def t_grep(a):
     base = resolve(a.get("path") or ".")
+    if not os.access(base, os.R_OK):
+        raise ToolError("cannot read %s" % base if os.path.exists(base) else "no such path: %s" % base)
     rg = shutil.which("rg")
     lines, stats = [], {"scanned": 0}
     if rg:
@@ -852,7 +860,13 @@ BASH_WRAPPER = """__p=$1 __c=$2; shift 2; trap 'pwd -P >"$__p"' EXIT; eval "$__c
 
 def move_shell(end):
     """Keep the directory of the last command. Returns a note for the model."""
-    if not end or Path(end) == workdir():
+    old = Shell.dir or Path.cwd()
+    if not end and os.path.isdir(old):
+        return ""       # killed, or replaced by exec
+    if not end or not os.path.isdir(end):
+        Shell.dir = None
+        return ", directory is %s again: the last one was removed" % Path.cwd()
+    if Path(end) == old:
         return ""
     if not inside_cwd(Path(end)):
         Shell.dir = None
@@ -972,6 +986,8 @@ class Perms:
         if self.yolo:
             return True
         key, label = self.key(name, a)
+        if name == "bash":      # the same command can do other things in another directory
+            key, label = "%s\n%s" % (key, workdir()), label + " in this directory"
         if not outside and (self.auto or key in self.always):
             return True
         if name == "bash" and policy_allows(self.policy, str(a.get("command", ""))):
@@ -998,8 +1014,7 @@ def show_path(value):
 def describe(name, a):
     """What the user sees before they allow a call: never hide a part of it."""
     if name == "bash" and isinstance(a.get("command"), str):
-        where = "" if workdir() == Path.cwd() else "\n(in %s)" % show_path(".")
-        return clean(a["command"].strip() + where).replace("\n", "\n    ")
+        return clean(a["command"].strip()).replace("\n", "\n    ")
     for k in ("pattern", "path"):
         if name in BUILTIN_NAMES and isinstance(a.get(k), str):
             v = a[k].strip().replace("\n", "\\n")
@@ -1016,26 +1031,23 @@ def rule_files(start, top=None):
     found = []
     for d in (start, *start.parents):
         found.append(d / "AGENTS.md")
-        if d == top or (d / ".git").exists():
+        if d == top or os.path.exists(d / ".git"):  # Path.exists raises on an unreadable directory
             break
     else:
         found = found[:1]   # not in a git repo: only the start directory
-    return [f for f in reversed(found) if f.is_file()]
+    return [f for f in reversed(found) if os.path.isfile(f)]
 
 
-def git_status():
-    """Branch and changed files, for the prompt."""
+def git_branch():
+    """Branch name for the prompt. Not git status: it can run commands from the config of the repo."""
     try:
-        res = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "status",
-                              "--short", "--branch"], stdin=subprocess.DEVNULL, capture_output=True,
-                             text=True, errors="replace", timeout=3, env=tool_env())
+        res = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, errors="replace", timeout=3, env=tool_env())
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
-    if res.returncode:
+    if res.returncode > 1:
         return "no"
-    lines = res.stdout.splitlines()
-    more = ["... %d more files" % (len(lines) - 21)] if len(lines) > 21 else []
-    return "yes. Status at the start of the session:\n  " + "\n  ".join(lines[:21] + more)
+    return "yes, branch " + res.stdout.strip() if res.returncode == 0 else "yes, no branch (detached HEAD)"
 
 
 class Agent:
@@ -1058,11 +1070,13 @@ class Agent:
         # self.messages is the full history. The model gets view(), which can be smaller.
         self.summary = ""   # replaces the messages before self.start
         self.start = 1
+        self.api.context = self.api.full_context
+        self.warned = False
 
     def system_prompt(self):
         cwd = os.getcwd()
         parts = [BASE_PROMPT, "Environment:\n- Working directory: %s\n- Date: %s\n- Git repo: %s" % (
-            cwd, datetime.now().strftime("%Y-%m-%d"), git_status())]
+            cwd, datetime.now().strftime("%Y-%m-%d"), git_branch())]
         rules = rule_files(Path(cwd))
         self.rules.update(rules)
         for title, f in [("User instructions", CONFIG_DIR / "system.md")] + [
@@ -1149,43 +1163,72 @@ class Agent:
     def fit(self):
         """Summarize old messages when the context is nearly full."""
         limit = self.api.context * FULL
-        if self.tokens(self.view()) > limit:
-            start = self.recent()
-            if self.tokens(self.messages[:1] + self.messages[start:]) > limit:
-                start = len(self.messages)      # the newest tool results alone are too much
+        if self.tokens(self.view()) <= limit:
+            return
+        if self.tokens(self.messages[:1]) > limit:
+            if not self.warned:
+                warn("the instructions (system.md, AGENTS.md) fill the context of the model")
+            self.warned = True
+            return      # a summary cannot help
+        start = self.recent()
+        # The newest tool results alone can be too much. A new user message is never summarized.
+        if self.messages[-1]["role"] == "tool" and \
+                self.tokens(self.messages[:1] + self.messages[start:]) > limit:
+            start = len(self.messages)
+        try:
+            self.compact(start, working=True)
+        except AIError as e:
+            warn("cannot summarize the conversation: %s" % e)
+
+    def transcript(self, msgs, size):
+        """The messages as text of at most size characters."""
+        head = text_of(self.summary) + "\n\n" if self.summary else ""
+        for limit in (size, TOOL_OUTPUT_MAX, 8000, 2000, 500):  # shorten each part until all of them fit
+            parts = []
+            for m in msgs:
+                parts.append("%s: %s" % (m["role"].upper(), cut(text_of(m.get("content")), limit)))
+                parts += ["CALL %s %s" % (c["function"]["name"], cut(c["function"]["arguments"], limit))
+                          for c in m.get("tool_calls") or []]
+            text = "\n\n".join(parts)
+            if len(head) + len(text) <= size:
+                return head + text
+        return cut(head, size // 2) + "\n[older messages removed]\n" + text[-(size // 2):]
+
+    def summarize(self, msgs):
+        for attempt in range(6):
+            text = self.transcript(msgs, int(self.api.context * FULL / self.rate))
+            spinner = Spinner("summarizing").start()
             try:
-                self.compact(start, working=True)
+                msg = self.api.chat([{"role": "system", "content": COMPACT_PROMPT},
+                                     {"role": "user", "content": text}], None, lambda chunk: None)
+                break
             except AIError as e:
-                warn("cannot summarize the conversation: %s" % e)
+                if not too_long(e) or attempt == 5:
+                    raise
+                self.api.context = int(min(self.api.context, len(text) * self.rate) * 0.5)
+            finally:
+                spinner.stop()
+        if not (msg.get("content") or "").strip():
+            raise AIError("empty summary")
+        return msg["content"]
 
     def compact(self, start, working=False):
         """Replace the messages before start with a summary. self.messages keeps all of them."""
         if start <= self.start:
             return
         before = self.tokens(self.view())
-        old = self.messages[self.start:start]
-        for limit in (TOOL_OUTPUT_MAX, 8000, 2000, 500):    # shorten each part until all of them fit
-            parts = [self.summary] if self.summary else []
-            for m in old:
-                parts.append("%s: %s" % (m["role"].upper(), cut(text_of(m.get("content")), limit)))
-                parts += ["CALL %s %s" % (c["function"]["name"], cut(c["function"]["arguments"], limit))
-                          for c in m.get("tool_calls") or []]
-            text = "\n\n".join(parts)
-            if len(text) * self.rate < self.api.context * FULL:
-                break
-        spinner = Spinner("summarizing").start()
-        try:
-            msg = self.api.chat([{"role": "system", "content": COMPACT_PROMPT},
-                                 {"role": "user", "content": text}], None, lambda chunk: None)
-        finally:
-            spinner.stop()
-        if not (msg.get("content") or "").strip():
-            raise AIError("empty summary")
-        self.summary = "Summary of the conversation until now (the old messages were removed):\n" + msg["content"]
+        text = "Summary of the conversation until now (the old messages were removed):\n%s\n\n" \
+               "The bash directory is %s" % (self.summarize(self.messages[self.start:start]), workdir())
         last = max(i for i, m in enumerate(self.messages) if m["role"] == "user")
+        images = []
         if working and last < start:
-            self.summary += "\n\nThe last request of the user, word for word. Continue with it:\n" + \
-                cut(text_of(self.messages[last]["content"]), 8000)
+            request = self.messages[last]["content"]
+            if len(text_of(request)) > REQUEST_MAX:
+                warn("your last message is very long: the model now has only its start and a summary")
+            text += "\n\nThe last request of the user, word for word. Continue with it:\n" + \
+                cut(text_of(request), REQUEST_MAX)
+            images = [p for p in request if p.get("type") == "image_url"] if isinstance(request, list) else []
+        self.summary = [{"type": "text", "text": text}] + images if images else text
         self.start = start
         self.rules = set(rule_files(Path.cwd()))    # other rules may be gone: read them again when needed
         out(paint("2", "  summarized old messages: %d -> %d tokens" % (before, self.tokens(self.view()))))
@@ -1239,8 +1282,7 @@ class Agent:
                 return self.request()
             except AIError as e:
                 view = self.view()
-                # 429 is a rate limit, also when it says "too many tokens".
-                if "API error 429" in str(e) or not OVERFLOW.search(str(e)) or len(view) < 3:
+                if not too_long(e) or len(view) < 3:
                     raise
                 # The model has a smaller context than we think.
                 self.api.context = min(self.api.context, int(self.tokens(view) * FULL))
@@ -1294,7 +1336,7 @@ class Agent:
             d = workdir()
         elif name in BUILTIN_NAMES and a.get("path"):
             d = resolve(a["path"]).resolve()
-            d = d if d.is_dir() else d.parent
+            d = d if os.path.isdir(d) else d.parent
         else:
             return ""
         text = ""
@@ -1321,7 +1363,10 @@ class Agent:
             out(paint("31", "● %s: bad arguments" % clean(name)))
             return "error: arguments are not valid JSON (%s). Send smaller content or split the work." % e, False
         try:
-            out(paint("1;34", "● ") + paint("1", clean(name)) + " " + paint("2", describe(name, a)))
+            # Before the command, so that a command cannot imitate it.
+            where = "" if name != "bash" or workdir() == Path.cwd() else " [in %s]" % clean(show_path("."))
+            out(paint("1;34", "● ") + paint("1", clean(name)) + paint("33", where) + " " +
+                paint("2", describe(name, a)))
             if name not in BUILTIN_NAMES and name not in self.custom:
                 raise ToolError("unknown tool")
             if name in ("write_file", "edit_file"):
@@ -1446,6 +1491,7 @@ def command(agent, text):
             choice = pick(models, lambda m: m + (paint("32", "  ← current") if m == agent.api.model else ""))
             if choice:
                 agent.api.model = choice
+        agent.api.context = agent.api.full_context
         out(paint("2", "model: " + agent.api.model))
     elif cmd == "/cd":
         target = Path(os.path.expanduser(arg or "~"))
@@ -1460,6 +1506,9 @@ def command(agent, text):
         agent.new_session()
         out(paint("2", "new session"))
     elif cmd == "/compact":
+        if agent.start >= len(agent.messages):
+            out(paint("2", "nothing to summarize"))
+            return None
         try:
             agent.compact(len(agent.messages))
         except AIError as e:
