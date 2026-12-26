@@ -6,7 +6,7 @@
 swipe_enabled = 1
 swipe_debug = 0
 swipe_threshold = 70
-swipe_wrap = 0
+swipe_wrap = 1
 swipe_reverse = 0
 # ---------- terminal & menu ----------
 # Đổi terminal: sửa 1 dòng term = alacritty | foot | xterm
