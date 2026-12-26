@@ -257,7 +257,7 @@ class Markdown:
             self._flush()
 
     def _flush(self):
-        cols = shutil.get_terminal_size().columns
+        cols = shutil.get_terminal_size().columns or 80     # 0 on Python 3.10 when unknown
         indent = self.indent if self.indent < cols // 2 else 0
         if self.word_width and (self.col > indent or self.gap and self.col) \
                 and self.col + len(self.gap) + self.word_width > cols:
