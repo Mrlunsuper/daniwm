@@ -1142,6 +1142,14 @@ static size_t read_selection(int clipboard, char *out, size_t cap) {
     return 0;
 }
 
+static void utf8_pop(char *s) {
+    size_t n = strlen(s);
+    size_t j;
+    if (!n) return;
+    j = n - 1;
+    while (j > 0 && (s[j] & 0xC0) == 0x80) j--;
+    s[j] = 0;
+}
 /* ============ translate: "dani-ai --translate" in a child, UI keeps running ============ */
 #define TR_MAX 65536
 #define TR_TIMEOUT 300
@@ -1150,6 +1158,7 @@ static int tr_state = TR_IDLE, tr_out = -1, tr_err = -1;
 static pid_t tr_pid = -1;
 static char tr_buf[TR_MAX], tr_msg[1024];
 static size_t tr_len, tr_mlen;
+static int tr_full;   /* the result did not fit in tr_buf */
 static time_t tr_start, tr_drawn;
 /* Scroll: first line shown (-1 = pick it in draw), all lines, lines that fit. */
 static int tr_top = -1, tr_total, tr_vis = 1;
@@ -1168,6 +1177,7 @@ static void tr_reset(void) {
     tr_stop();
     tr_state = TR_IDLE;
     tr_len = tr_mlen = 0;
+    tr_full = 0;
     tr_buf[0] = tr_msg[0] = 0;
     tr_top = -1;
 }
@@ -1229,6 +1239,7 @@ static void tr_read(int *fd, char *buf, size_t cap, size_t *len) {
             memcpy(buf + *len, tmp, k);
             *len += k;
             buf[*len] = 0;
+            if (k < (size_t)r && buf == tr_buf) tr_full = 1;
             continue;
         }
         if (r < 0 && errno == EINTR) continue;
@@ -1258,7 +1269,16 @@ static int tr_wait(int ms) {
         tr_top = -1;
         rtrim(tr_buf, &tr_len);
         rtrim(tr_msg, &tr_mlen);
-        if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && tr_len) tr_state = TR_DONE;
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && tr_len) {
+            const char *nl = strrchr(tr_msg, '\n');
+            tr_state = TR_DONE;
+            if (tr_full) {
+                utf8_pop(tr_buf);   /* the last character may be cut */
+                tr_len = strlen(tr_buf);
+                snprintf(run_err, sizeof(run_err), "result too long: only the first %d KB is kept", TR_MAX / 1024);
+            } else if (tr_msg[0])   /* a warning, such as a reply cut by the token limit */
+                snprintf(run_err, sizeof(run_err), "%.150s", nl ? nl + 1 : tr_msg);
+        }
         else if (!tr_msg[0]) tr_fail("dani-ai failed with no message");
         else tr_state = TR_FAIL;
         return 1;
@@ -1472,14 +1492,6 @@ static void runs_draw(XftFont *alt, XftColor *c, int x, int y, const char *s) {
         xoff += e.xOff;
         left = qleft; p = q;
     }
-}
-static void utf8_pop(char *s) {
-    size_t n = strlen(s);
-    size_t j;
-    if (!n) return;
-    j = n - 1;
-    while (j > 0 && (s[j] & 0xC0) == 0x80) j--;
-    s[j] = 0;
 }
 /* truncate a label to cell_w: trailing "...", never split a UTF-8 char */
 static void ellipsize(const char *src, int maxw, char *out, size_t n) {
