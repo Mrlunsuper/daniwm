@@ -31,12 +31,22 @@ STEP_TIMEOUT = 150
 class Proxy(http.server.BaseHTTPRequestHandler):
     """Adds the API key and counts tokens. The first path part is the run id."""
     base = key = ""
+    verbose = False
     stats = {}
 
     def log_message(self, *args):
         pass
 
     def do_POST(self):
+        start = time.monotonic()
+        try:
+            self.forward()
+        finally:
+            if self.verbose:
+                print("  %5.1fs %7s bytes %s" % (time.monotonic() - start, self.headers["Content-Length"],
+                                                 self.path.split("/")[1]), file=sys.stderr, flush=True)
+
+    def forward(self):
         _, run, path = self.path.split("/", 2)
         body = self.rfile.read(int(self.headers["Content-Length"]))
         s = self.stats[run]
@@ -324,6 +334,7 @@ def main():
     p.add_argument("--runs", type=int, default=3)
     p.add_argument("--jobs", type=int, default=8)
     p.add_argument("--ai", type=Path, default=ROOT / "dani-ai", help="the dani-ai file to measure")
+    p.add_argument("--verbose", action="store_true", help="print the time and size of each request")
     p.add_argument("--keep", help="directory for the output of each run")
     args = p.parse_args()
     names = {t.__name__: t for t in TASKS}
@@ -335,11 +346,12 @@ def main():
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dani-ai/config.json"
     cfg = json.loads(config.read_text())
     Proxy.base, Proxy.key, Proxy.model = cfg["base"].rstrip("/"), cfg["api_key"], cfg["model"]
+    Proxy.verbose = args.verbose
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     tasks = [names[t] for t in args.tasks] or TASKS
-    print("model %s, %d runs per task" % (Proxy.model, args.runs))
+    print("model %s, %d runs per task" % (Proxy.model, args.runs), flush=True)
     print("%-14s %6s %9s %12s %12s %6s  %s" % ("task", "pass", "requests", "input tokens", "peak tokens",
                                                 "sec", "notes"))
     total = passed = tokens = 0
