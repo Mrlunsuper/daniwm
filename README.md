@@ -571,6 +571,9 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 
 - `extra` duoc gop vao moi request (vi du `max_tokens`,
   `max_completion_tokens`, `temperature`). Dung khi provider can tham so rieng.
+- `context` (mac dinh `128000`): so token ma model nhan duoc. Khi phien dung
+  hon 80% so nay, dani-ai tu tom tat cac tin nhan cu. Neu API bao loi qua dai,
+  dani-ai tu giam so nay cho phien do.
 - Env ghi de file: `DANI_AI_API_KEY`, `DANI_AI_API_BASE`, `DANI_AI_MODEL`.
   Flag `-m`/`--base` ghi de env.
 - Can file config vi WM mo terminal khong co env cua shell.
@@ -590,7 +593,7 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
 - Ctrl+C khi model dang tra loi hoac lenh dang chay: huy luot do, khong thoat.
   Ctrl+D hoac `/quit` de thoat.
 - Lenh: `/model` (chon tu danh sach API, hoac `/model TEN`), `/cd DIR`,
-  `/clear`, `/resume`, `/auto`, `/edit`, `/paste`, `/help`.
+  `/clear`, `/compact` (tom tat phien ngay de bot token), `/resume`, `/auto`, `/edit`, `/paste`, `/help`.
 
 ### Gui anh
 
@@ -604,6 +607,7 @@ Tao `~/.config/dani-ai/config.json` va `chmod 600`:
   bi loi, anh khong duoc giu lai trong phien (text van giu). Paste lai de thu
   lai.
 - Moi luot sau trong phien gui lai tat ca anh cu, nen ton them token.
+  `/compact` bo anh cu khoi phan gui len model.
 - Sau khi hoi ve anh, go `/clear` truoc khi doi sang model khong doc duoc anh.
   Neu khong, moi luot sau deu bao loi API.
 - Anh duoc luu trong file phien (base64), nen file phien co the lon.
@@ -680,6 +684,7 @@ Tool mau (`make install-user` copy vao `~/.config/dani-ai/tools/`):
 
 - Moi luot duoc luu vao `~/.local/state/dani-ai/sessions/` (thu muc `0700`,
   file `0600`, plaintext). Phien gan voi thu muc lam viec.
+- File phien luon giu du moi tin nhan. Ban tom tat chi thay cho phan gui len model.
 - Khong theo redirect, de API key khong bi gui sang host khac.
 - Ky tu dieu khien (escape sequence) tu model va tool bi loc khi hien thi.
 - Loi 429/500/502/503/504 duoc thu lai toi da 2 lan.

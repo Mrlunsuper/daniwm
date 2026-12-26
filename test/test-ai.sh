@@ -198,6 +198,10 @@ out=$(run "LSBASH")
 check "include policy asks for unlisted commands" 'echo "$out" | grep -q "no terminal" && ! echo "$out" | grep -q TOOL_RESULT' "$out"
 echo '{"bash": {"mode": "maybe", "commands": []}}' > "$TMP/cfg/dani-ai/config.json"
 out=$(run "LSBASH"); code=$?
+echo '{"context": "big"}' > "$TMP/cfg/dani-ai/config.json"
+check "bad context size is a config error" '! run "hi" >/dev/null && grep -q "config \"context\" must be" "$TMP/err"' "$(cat "$TMP/err")"
+echo '{"bash": {"mode": "maybe", "commands": []}}' > "$TMP/cfg/dani-ai/config.json"
+out=$(run "LSBASH"); code=$?
 check "bad bash policy is a config error" '[ $code -eq 1 ] && grep -q "config \"bash\" must be" "$TMP/err"' "$(cat "$TMP/err")"
 rm -f "$TMP/cfg/dani-ai/config.json"
 
@@ -292,7 +296,20 @@ git(root / "repo")
 
 
 class FakeAPI:
-    model, was_cut = "fake", False
+    """Answers summaries, and refuses requests over real_limit characters."""
+    model, was_cut, sent, context, real_limit, summary = "fake", False, 0, 10000, 10 ** 9, "SUMMARY"
+    error = "API error 400: maximum context length is 1 tokens"
+
+    def __init__(self):
+        self.seen = []
+
+    def chat(self, messages, tools, on_text):
+        self.seen.append(messages)
+        if messages[0]["content"].startswith("You summarize"):
+            return {"role": "assistant", "content": self.summary}
+        if len(json.dumps(messages)) > self.real_limit:
+            raise m.AIError(self.error)
+        return {"role": "assistant", "content": "done"}
 
 
 def agent(cwd):
@@ -343,11 +360,93 @@ check("bash can enter a project", "RULE-ROOT" in call(ag, "bash", command="cd re
 (root / "evil/AGENTS.md").symlink_to("/etc/passwd")
 (root / "evil/b.txt").write_text("b\n")
 check("rules that link outside are not read", "root:" not in call(ag, "read_file", path=str(root / "evil/b.txt")))
+
+# Summaries of a long conversation. The rate is 0.3 tokens per character.
+def fill(ag, calls, size, request="REQUEST"):
+    """One user turn with many tool calls."""
+    ag.messages.append({"role": "user", "content": request})
+    for i in range(calls):
+        ag.messages.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c%d" % i, "type": "function", "function": {"name": "bash", "arguments": "{}"}}]})
+        ag.messages.append({"role": "tool", "tool_call_id": "c%d" % i, "content": "RESULT%d " % i + "x" * size})
+
+
+def valid(view):
+    """Each tool result comes after its call."""
+    ids = set()
+    for msg in view:
+        ids |= {c["id"] for c in msg.get("tool_calls") or []}
+        if msg["role"] == "tool" and msg["tool_call_id"] not in ids:
+            return False
+    return True
+
+
+ag = agent(root / "repo")
+fill(ag, 3, 1000)
+ag.reply()
+check("a short conversation is sent as it is", len(ag.api.seen) == 1 and ag.api.seen[0] == ag.messages[:-1])
+ag = agent(root / "repo")
+fill(ag, 14, 2000)
+ag.reply()
+view = ag.api.seen[-1]
+check("old messages become a summary", len(ag.api.seen) == 2 and "SUMMARY" in view[1]["content"]
+      and "REQUEST" in view[1]["content"] and "RESULT13" in view[-1]["content"] and valid(view)
+      and ag.tokens(view) < 5000)
+check("the summary sees the full old output", "RESULT0 " + "x" * 2000 in ag.api.seen[0][1]["content"])
+check("the full history stays", len(ag.messages) == 1 + 1 + 28 + 1)
+for i in range(20):
+    ag.messages.append({"role": "assistant", "content": "y" * 2000})
+ag.reply()
+check("the request is kept after a second summary", "REQUEST" in ag.api.seen[-1][1]["content"]
+      and "SUMMARY" in ag.api.seen[-2][1]["content"])
+ag.save()
+saved = [x for x in m.Agent.sessions(9) if x["id"] == ag.sid][0]
+view = ag.view()
+ag.new_session()
+check("a new session has no summary", len(ag.view()) == 1)
+ag.load(saved)
+check("a resumed session keeps the summary", ag.view()[1:] == view[1:])
+ag = agent(root / "repo")
+fill(ag, 1, 40000)
+ag.reply()
+check("one very big result is summarized too", len(ag.api.seen[-1]) == 2 and "REQUEST" in ag.api.seen[-1][1]["content"])
+ag = agent(root / "repo")
+ag.api.context, ag.api.real_limit = 100000, 20000
+fill(ag, 20, 2000)
+ag.reply()
+check("a smaller real context is found from the API error", ag.messages[-1]["content"] == "done"
+      and ag.api.context < 20000)
+ag = agent(root / "repo")
+ag.api.real_limit = 10
+fill(ag, 1, 10)
+try:
+    ag.reply()
+    check("an error that a summary cannot fix is reported", False)
+except m.AIError:
+    pass
+ag = agent(root / "repo")
+ag.api.context, ag.api.real_limit, ag.api.error = 100000, 10, "API error 429: too many tokens per minute"
+fill(ag, 20, 2000)
+try:
+    ag.reply()
+except m.AIError:
+    pass
+check("a rate limit does not start a summary", len(ag.api.seen) == 1 and ag.api.context == 100000)
+ag = agent(root / "repo")
+ag.api.summary = ""
+fill(ag, 20, 2000)
+ag.reply()
+check("a failed summary does not stop the work", ag.messages[-1]["content"] == "done" and ag.start == 1)
+ag = agent(root / "repo")
+fill(ag, 2, 10)
+ag.messages.append({"role": "assistant", "content": "ok"})
+m.command(ag, "/compact")
+check("/compact replaces all messages", len(ag.view()) == 2 and "word for word" not in ag.view()[1]["content"])
 print("OK")
 EOF3
 mkdir "$TMP/unit"
 out=$(python3 "$TMP/unit.py" "$AI" "$TMP/unit" 2>&1)
-check "agent: bash directory and project rules" '[ "$(echo "$out" | tail -1)" = OK ] && ! echo "$out" | grep -q "FAILED"' "$(echo "$out" | grep -v "⎿\|●")"
+check "agent: bash directory, project rules and summaries" '[ "$(echo "$out" | tail -1)" = OK ] && ! echo "$out" | grep -q "FAILED"' "$(echo "$out" | grep -v "⎿\|●")"
 
 
 out=$(run "BADSHAPE"); code=$?
