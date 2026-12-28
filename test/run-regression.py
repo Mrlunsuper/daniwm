@@ -129,6 +129,31 @@ with tempfile.TemporaryDirectory() as tmp:
             (home / 'clicked').unlink()
         print('PASS: fav/power input clicks do nothing; valid cells still activate')
 
+        # A click outside closes every mode; the wheel outside does not.
+        for flag in ('--fav', '--power', '--calc', '--translate'):
+            key('mousemove', '5', '5')
+            proc = start(flag)
+            key('click', '4')
+            time.sleep(.2)
+            assert proc.poll() is None, flag
+            key('click', '1')
+            proc.communicate(timeout=2)
+            assert proc.returncode == 0, flag
+        # Opened by a button that is still down (desktop_click): its release is not a click.
+        root.change_attributes(event_mask=X.ButtonPressMask)
+        d.sync()
+        key('mousedown', '3')
+        proc = start('--fav')
+        key('mouseup', '3')
+        time.sleep(.2)
+        assert proc.poll() is None
+        key('click', '3')
+        proc.communicate(timeout=2)
+        assert proc.returncode == 0
+        root.change_attributes(event_mask=0)
+        d.sync()
+        print('PASS: click outside closes, wheel outside and held opener do not')
+
         tools = home / 'bin'
         tools.mkdir()
         for name, script in [('xclip', '#!/bin/sh\nsleep 4\n'),

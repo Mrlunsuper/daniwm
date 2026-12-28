@@ -297,7 +297,7 @@ Bar right side: Nerd Font icons + values (`CPU MEM BAT VOL DD/MM HH:MM`, custom 
   (symlinked to the repo, `app = icon;name;cmd`, `power = ...`, empty icon → first
   letter; `cols`/`lines`/`font`; the first `app`/`power` line clears defaults). Keys:
   `↑↓←→`/`Ctrl+hjkl` to move, `Enter` to run
-  (unmatched drun input runs as a command), `Esc` to quit, mouse scroll = prev/next.
+  (unmatched drun input runs as a command), `Esc` or a click outside to quit, mouse scroll = prev/next.
   Note this repo's own config uses a full `bind =` list (e.g. `mod+d` = menu,
   `mod+Shift+q` = kill) + `bind+` to add (`mod+a` = fav,
   `mod+Shift+p` = power) without losing existing keys.

@@ -2790,6 +2790,14 @@ int main(int argc, char **argv) {
     XSetWindowBackground(dpy, win, c_bg.pixel);
     XClearWindow(dpy, win);
     if (mode == MODE_TRANSLATE && qlen) tr_begin();
+    draw();
+    /* grab pointer: a click outside closes us. The button that opened us
+     * (desktop_click) can still be down, so retry; without it Esc still works. */
+    for (int i = 0; i < 100; i++) {
+        if (XGrabPointer(dpy, win, True, ButtonPressMask | PointerMotionMask,
+                GrabModeAsync, GrabModeAsync, None, None, CurrentTime) == GrabSuccess) break;
+        usleep(10000);
+    }
 
     for (;;) {
         XEvent ev;
@@ -2883,6 +2891,11 @@ int main(int argc, char **argv) {
             if (idx >= 0 && idx < nfilt && idx != sel) { sel = idx; draw(); }
         } else if (ev.type == ButtonPress) {
             int idx;
+            if (ev.xbutton.x < 0 || ev.xbutton.x >= WW || ev.xbutton.y < 0 || ev.xbutton.y >= HH) {
+                if (ev.xbutton.button > Button3) continue; /* wheel outside: ignore */
+                tr_stop();
+                return 0;
+            }
             if (mode == MODE_TRANSLATE) {
                 KeySym k = ev.xbutton.button == Button4 ? XK_Up : ev.xbutton.button == Button5 ? XK_Down : NoSymbol;
                 for (int i = 0; i < 3; i++) tr_scroll(k, 0);
